@@ -5,7 +5,7 @@ mod transform;
 
 use std::path::PathBuf;
 
-use crate::graphics::{Color, VALUE_ROWS};
+use crate::graphics::{Color, Transform, VALUE_ROWS};
 use crate::input::Handlers;
 use crate::{Align, Fill, Padding, Radius, Shadow, Size};
 
@@ -32,6 +32,7 @@ pub struct Rectangle {
     pub(crate) scale: f32,
     pub(crate) translate_x: f32,
     pub(crate) translate_y: f32,
+    pub(crate) matrix_transform: Option<Transform>,
     pub(crate) padding: Padding,
     pub(crate) child_horizontal: Align,
     pub(crate) child_vertical: Align,
@@ -206,6 +207,7 @@ impl RectangleNeedsHeight {
             scale: 1.0,
             translate_x: 0.0,
             translate_y: 0.0,
+            matrix_transform: None,
             padding: Padding::default(),
             child_horizontal: Align::Start,
             child_vertical: Align::Start,

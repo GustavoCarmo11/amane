@@ -16,6 +16,14 @@ impl Rectangle {
         self
     }
 
+    /// Applies an arbitrary affine matrix around the rectangle's center.
+    /// The matrix's translation should be zero; use `translate` for placement.
+    /// This transform is shared by drawing and pointer hit testing.
+    pub fn transform_matrix(mut self, matrix: Transform) -> Self {
+        self.matrix_transform = Some(matrix);
+        self
+    }
+
     // moves the drawing and the hit area without changing the layout
     pub fn translate(mut self, x: f32, y: f32) -> Self {
         self.translate_x = x;
@@ -31,6 +39,7 @@ pub fn local(rectangle: &Rectangle, area: Area) -> Transform {
     let center_y = area.y + area.height / 2.0;
 
     let to_origin = Transform::from_translate(-center_x, -center_y);
+    let matrix = rectangle.matrix_transform.unwrap_or(Transform::IDENTITY);
     let scale = Transform::from_scale(rectangle.scale, rectangle.scale);
     let rotate = Transform::from_rotate(rectangle.rotation);
 
@@ -40,6 +49,7 @@ pub fn local(rectangle: &Rectangle, area: Area) -> Transform {
     let back = Transform::from_translate(back_x, back_y);
 
     to_origin
+        .post_concat(matrix)
         .post_concat(scale)
         .post_concat(rotate)
         .post_concat(back)
