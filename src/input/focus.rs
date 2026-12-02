@@ -8,6 +8,7 @@ use super::KeyHandler;
 struct Focus {
     id: &'static str,
     on_key: KeyHandler,
+    captures_arrows: bool,
 }
 
 thread_local! {
@@ -16,7 +17,15 @@ thread_local! {
 }
 
 pub fn set(id: &'static str, on_key: KeyHandler) {
-    FOCUS.set(Some(Focus { id, on_key }));
+    set_with_arrows(id, on_key, false);
+}
+
+pub(crate) fn set_with_arrows(id: &'static str, on_key: KeyHandler, captures_arrows: bool) {
+    FOCUS.set(Some(Focus {
+        id,
+        on_key,
+        captures_arrows,
+    }));
 }
 
 pub fn clear() {
@@ -29,8 +38,14 @@ pub fn has(id: &'static str) -> bool {
 
 // returns whether a text input took the key
 pub fn send(key: Key) -> bool {
-    // a text input has no use for these, so they go on to the window's on_key
-    if matches!(key, Key::Up | Key::Down | Key::Tab | Key::Other) {
+    // Tab and unknown keys belong to the window. Up/Down are also passed
+    // through unless the focused field explicitly handles arrow navigation.
+    if matches!(key, Key::Tab | Key::BackTab | Key::Other) {
+        return false;
+    }
+    if matches!(key, Key::Up | Key::Down)
+        && !FOCUS.with_borrow(|focus| matches!(focus, Some(focus) if focus.captures_arrows))
+    {
         return false;
     }
 

@@ -26,8 +26,11 @@ pub enum Key {
     Escape,
 
     Tab,
+    BackTab,
 
     Backspace,
+
+    ControlBackspace,
 
     Space,
 

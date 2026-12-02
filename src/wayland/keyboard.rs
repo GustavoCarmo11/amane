@@ -35,6 +35,7 @@ impl KeyboardHandler for WaylandState {
         _: u32,
     ) {
         self.keyboard_focus = None;
+        self.control_down = false;
 
         // keys stop arriving, so no text input can stay focused
         focus::clear();
@@ -54,7 +55,11 @@ impl KeyboardHandler for WaylandState {
             return;
         };
 
-        let key = to_key(&event);
+        let key = if self.control_down && event.keysym == Keysym::BackSpace {
+            Key::ControlBackspace
+        } else {
+            to_key(&event)
+        };
 
         // a focused text input takes the key before the window's on_key sees it
         if focus::send(key) {
@@ -104,10 +109,11 @@ impl KeyboardHandler for WaylandState {
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
         _: u32,
-        _: Modifiers,
+        modifiers: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        self.control_down = modifiers.ctrl;
     }
 }
 
@@ -116,6 +122,7 @@ fn to_key(event: &KeyEvent) -> Key {
         Keysym::Return | Keysym::KP_Enter => Key::Enter,
         Keysym::Escape => Key::Escape,
         Keysym::Tab => Key::Tab,
+        Keysym::ISO_Left_Tab => Key::BackTab,
         Keysym::BackSpace => Key::Backspace,
         Keysym::space => Key::Space,
         Keysym::Up => Key::Up,
