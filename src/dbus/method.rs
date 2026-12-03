@@ -31,6 +31,11 @@ impl Method {
         &self.arguments
     }
 
+    /// Unique bus name of the caller, when supplied by the message bus.
+    pub fn sender(&self) -> Option<String> {
+        self.message.header().sender().map(ToString::to_string)
+    }
+
     // a failed reply means the caller already left, so there is nobody to tell
     pub fn reply(&self, arguments: &[Argument]) {
         let header = self.message.header();
