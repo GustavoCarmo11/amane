@@ -25,15 +25,7 @@ pub fn read_icon_folders() -> Vec<Vec<PathBuf>> {
     }
 
     for theme in &themes {
-        for root in &roots {
-            let theme_icon_folders = read_theme_icon_folders(&root.join(theme));
-
-            if theme_icon_folders.is_empty() {
-                continue;
-            }
-
-            icon_folders.push(theme_icon_folders)
-        }
+        icon_folders.extend(theme_icon_folders(theme, &roots));
     }
 
     // loose icons that belong to no theme
@@ -173,10 +165,6 @@ fn dconf_theme() -> Option<String> {
     Some(String::from(theme))
 }
 
-fn read_index_theme(theme: &Path) -> String {
-    fs::read_to_string(theme.join("index.theme")).unwrap_or_default()
-}
-
 fn parse_icon_folder_names(index_theme: &str) -> Vec<&str> {
     let mut icon_folder_names = Vec::new();
 
@@ -204,19 +192,39 @@ fn parse_icon_folder_names(index_theme: &str) -> Vec<&str> {
     icon_folder_names
 }
 
-fn read_theme_icon_folders(theme: &Path) -> Vec<PathBuf> {
-    let index_theme = read_index_theme(theme);
-
-    let mut theme_icon_folders = Vec::new();
-
-    for icon_folder_name in parse_icon_folder_names(&index_theme) {
-        theme_icon_folders.push(theme.join(icon_folder_name));
-    }
-
-    theme_icon_folders
+// A theme can span several roots and only needs one index.theme.
+fn theme_icon_folders(theme: &str, roots: &[PathBuf]) -> Vec<Vec<PathBuf>> {
+    let Some(index) = roots
+        .iter()
+        .find_map(|root| fs::read_to_string(root.join(theme).join("index.theme")).ok())
+    else {
+        return Vec::new();
+    };
+    let folders = parse_icon_folder_names(&index);
+    roots
+        .iter()
+        .map(|root| {
+            let base = root.join(theme);
+            folders
+                .iter()
+                .map(|folder| base.join(folder))
+                .filter(|path| path.is_dir())
+                .collect::<Vec<_>>()
+        })
+        .filter(|folders| !folders.is_empty())
+        .collect()
 }
 
 fn look_up_icon_file_in_folder(icon_name: &str, icon_folder: &Path) -> Option<PathBuf> {
+    if Path::new(icon_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "svg" | "png"))
+    {
+        let icon_file = icon_folder.join(icon_name);
+        return icon_file.is_file().then_some(icon_file);
+    }
+
     for extension in ["svg", "png"] {
         let icon_file = icon_folder.join(format!("{icon_name}.{extension}"));
 

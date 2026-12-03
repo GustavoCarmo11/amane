@@ -24,6 +24,11 @@ pub fn find() -> Vec<PathBuf> {
         }
     }
 
+    let system_apps = PathBuf::from("/usr/share");
+    if !dirs.contains(&system_apps) {
+        dirs.push(system_apps);
+    }
+
     dirs
 }
 
