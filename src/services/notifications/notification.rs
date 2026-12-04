@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone)]
 pub struct Notification {
@@ -23,6 +23,7 @@ pub struct Notification {
 
     // stays open after an action, until it is dismissed or the sender closes it
     pub(crate) resident: bool,
+    pub(crate) timeout_ms: i32,
 
     pub(crate) received: SystemTime,
 }
@@ -93,6 +94,20 @@ impl Notification {
     // when it arrived, or when the sender last replaced it
     pub fn received(&self) -> SystemTime {
         self.received
+    }
+
+    /// Time to display this notification. A zero timeout keeps it open.
+    pub fn popup_duration(&self) -> Option<Duration> {
+        let millis = match self.timeout_ms {
+            0 => return None,
+            timeout if timeout > 0 => timeout as u64,
+            _ => match self.urgency {
+                Urgency::Low => 4_000,
+                Urgency::Normal => 6_000,
+                Urgency::Critical => 10_000,
+            },
+        };
+        Some(Duration::from_millis(millis))
     }
 }
 

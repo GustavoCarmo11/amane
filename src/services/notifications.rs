@@ -4,6 +4,8 @@ mod server;
 
 pub use notification::{Action, Notification, Urgency};
 
+use std::time::SystemTime;
+
 use crate::Service;
 
 pub struct Notifications {
@@ -18,6 +20,7 @@ pub struct Notifications {
 // the numbers the spec gives each way a notification can close
 #[derive(Clone, Copy)]
 pub enum Reason {
+    Expired = 1,
     Dismissed = 2,
 
     // the sender asked with CloseNotification
@@ -55,6 +58,20 @@ impl Notifications {
 
     pub fn dismiss(id: u32) {
         Self::write().close(id, Reason::Dismissed);
+    }
+
+    /// Expire a displayed version of a notification. A replacement keeps its ID.
+    pub fn expire(id: u32, received: SystemTime) {
+        let mut state = Self::write();
+        if state
+            .list
+            .iter()
+            .any(|item| item.id == id && item.received == received)
+        {
+            state.close(id, Reason::Expired);
+        } else {
+            state.quiet();
+        }
     }
 
     pub fn clear() {

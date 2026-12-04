@@ -15,6 +15,7 @@ const DATA_HINTS: [&str; 3] = ["image-data", "image_data", "icon_data"];
 const PATH_HINTS: [&str; 2] = ["image-path", "image_path"];
 
 const FOLDER: &str = "amane-notifications";
+const MAX_DIMENSION: usize = 2048;
 
 // each saved image gets a new name, so a replaced notification never shows a cached old one
 static NEXT_NAME: AtomicU32 = AtomicU32::new(0);
@@ -69,11 +70,20 @@ fn save(hint: &Value) -> Option<PathBuf> {
     let channels = channels.number() as usize;
 
     // the spec only allows 8 bit rgb or rgba
-    if bits.number() != 8.0 || !(channels == 3 || channels == 4) || width == 0 || height == 0 {
+    if bits.number() != 8.0
+        || !(channels == 3 || channels == 4)
+        || !(1..=MAX_DIMENSION).contains(&width)
+        || !(1..=MAX_DIMENSION).contains(&height)
+    {
         return None;
     }
 
     let data = data.list();
+    let row_len = width * channels;
+    let last_row = rowstride.checked_mul(height - 1)?.checked_add(row_len)?;
+    if rowstride < row_len || data.len() < last_row {
+        return None;
+    }
 
     let mut pixels = Vec::with_capacity(width * height * 4);
 

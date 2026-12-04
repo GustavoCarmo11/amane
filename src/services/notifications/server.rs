@@ -51,7 +51,7 @@ fn notify(method: &Method) {
         body,
         actions,
         hints,
-        _timeout,
+        timeout,
     ] = method.arguments()
     else {
         method.reply(&[]);
@@ -77,6 +77,7 @@ fn notify(method: &Method) {
         has_default,
 
         resident: hints.get("resident").bool(),
+        timeout_ms: timeout.number() as i32,
 
         received: SystemTime::now(),
     };
