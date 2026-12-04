@@ -15,6 +15,7 @@ pub use effect::VALUE_ROWS;
 pub struct Renderer {
     commands: Vec<Command>,
     transform: Transform,
+    raster_scale: f32,
 }
 
 impl Renderer {
@@ -28,6 +29,7 @@ impl Renderer {
         Self {
             commands: Vec::new(),
             transform,
+            raster_scale: scale,
         }
     }
 
@@ -39,6 +41,7 @@ impl Renderer {
         Self {
             commands: Vec::new(),
             transform: self.transform,
+            raster_scale: self.raster_scale,
         }
     }
 

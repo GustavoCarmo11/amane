@@ -26,16 +26,17 @@ impl Renderer {
         color: Color,
         area: Area,
     ) {
-        match self.transform.even_scale() {
-            Some(scale) => self.text_pictures(content, font, size * scale, color, area),
-            None => self.text_outlines(content, font, size, color, area),
+        let scale = self.raster_scale;
+        let placement =
+            Transform::from_scale(scale.recip(), scale.recip()).post_concat(self.transform);
+        if can_filter_glyphs(placement) {
+            self.text_pictures(content, font, size * scale, color, area, placement);
+        } else {
+            self.text_outlines(content, font, size, color, area);
         }
     }
 
-    /*
-     * the line starts on a whole pixel and every letter keeps its rounded
-     * distance from that start, so a moving line never shimmers apart
-     */
+    // Keep letter spacing stable while allowing the line to move by fractions of a pixel.
     fn text_pictures(
         &mut self,
         content: &str,
@@ -43,13 +44,11 @@ impl Renderer {
         pixel_size: f32,
         color: Color,
         area: Area,
+        placement: Transform,
     ) {
         let ascent = font.metrics(font::coords(font)).scale(pixel_size).ascent;
-
-        let start = self.transform.map(area.x, area.y);
-
-        let line_x = start.0.round();
-        let baseline = (start.1 + ascent).round();
+        let line_x = area.x * self.raster_scale;
+        let baseline = area.y * self.raster_scale + ascent.round();
 
         let mut pen = 0.0;
 
@@ -65,8 +64,7 @@ impl Renderer {
                 id: measured.id,
                 size: pixel_size,
                 color,
-                x: letter_x,
-                y: baseline,
+                transform: Transform::from_translate(letter_x, baseline).post_concat(placement),
             });
         }
     }
@@ -113,6 +111,17 @@ impl Renderer {
     }
 }
 
+fn can_filter_glyphs(placement: Transform) -> bool {
+    // Mild distortion uses the same bitmap as the resting state. Outlines remain
+    // appropriate when the transform would substantially resize a glyph.
+    [
+        placement.sx.hypot(placement.ky),
+        placement.sy.hypot(placement.kx),
+    ]
+    .into_iter()
+    .all(|scale| (0.75..=1.25).contains(&scale))
+}
+
 fn outline(font: FontRef<'static>, id: u16) -> Option<BezierPath> {
     let key = (font.key.value(), id);
 
@@ -137,4 +146,38 @@ fn read_outline(font: FontRef<'static>, id: u16) -> Option<BezierPath> {
 
         Outline::new().read(shape.path()).finish()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glyphs_keep_their_output_scale_and_fractional_motion_under_shear() {
+        let font = font::load_weighted(None, crate::graphics::Weight::Regular);
+        let mut renderer = Renderer::new(1.25);
+        let panel = Transform::from_row(1.0, 0.0, 0.04, 1.0, 0.2, 0.4);
+        renderer.transformed(panel, |renderer| {
+            renderer.text(
+                "A",
+                font,
+                20.0,
+                Color::WHITE,
+                Area::new(0.0, 0.0, 80.0, 30.0),
+            );
+        });
+
+        let commands = renderer.finish();
+        let [
+            Command::Glyph {
+                size, transform, ..
+            },
+        ] = commands.as_slice()
+        else {
+            panic!("expected a single cached glyph");
+        };
+        assert_eq!(*size, 25.0);
+        assert!((transform.kx - 0.04).abs() < 0.0001);
+        assert!((transform.ty.fract() - 0.5).abs() < 0.0001);
+    }
 }

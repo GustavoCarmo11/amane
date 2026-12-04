@@ -55,7 +55,7 @@ impl Quads {
         );
     }
 
-    // x and y are where the letter's baseline starts, on a whole pixel
+    // x and y are the letter's baseline in device pixels
     #[allow(clippy::too_many_arguments)]
     pub fn letter(
         &mut self,

@@ -36,13 +36,26 @@ pub fn rasterize(font: FontRef<'static>, id: u16, size: f32) -> Option<Letter> {
             return None;
         }
 
-        // swash counts top upward from the baseline, amane counts it downward
+        // Filtered samples can reach half a texel beyond the glyph. Keep a
+        // transparent border both in the atlas and in standalone glyph images.
+        let width = placement.width + 2;
+        let height = placement.height + 2;
+        let mut coverage = vec![0; (width * height) as usize];
+        for (row, source) in image
+            .data
+            .chunks_exact(placement.width as usize)
+            .enumerate()
+        {
+            let start = (row + 1) * width as usize + 1;
+            coverage[start..start + source.len()].copy_from_slice(source);
+        }
+
         Some(Letter {
-            width: placement.width,
-            height: placement.height,
-            left: placement.left as f32,
-            top: -placement.top as f32,
-            coverage: image.data,
+            width,
+            height,
+            left: placement.left as f32 - 1.0,
+            top: -placement.top as f32 - 1.0,
+            coverage,
         })
     })
 }

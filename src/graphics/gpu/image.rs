@@ -6,8 +6,8 @@ use vello::peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageForm
 use crate::graphics::image::Bitmap;
 use crate::graphics::{Area, Corners, Transform};
 
-use super::Gpu;
 use super::convert::{affine, bezier};
+use super::{Gpu, picture};
 
 impl Gpu {
     pub(super) fn draw_image(
@@ -25,12 +25,20 @@ impl Gpu {
 
         self.note_shown(&image);
 
-        // bicubic keeps a large image smooth when it shrinks to fit
-        let brush = ImageBrush::new(self.image(&image)).with_quality(ImageQuality::High);
+        // Vello filters a single image level. Prepare a smaller source before
+        // filtering an affine image that is much smaller than its bitmap.
+        let level = mip_level(transform, image.width(), image.height());
+        let source = self.image(&image, level);
+        let to_original = Transform::from_scale(
+            image.width() as f32 / source.width as f32,
+            image.height() as f32 / source.height as f32,
+        );
+        let placement = to_original.post_concat(transform);
+        let brush = ImageBrush::new(source).with_quality(ImageQuality::High);
 
         scene.push_clip_layer(Fill::NonZero, affine(clip_transform), &bezier(&clip));
 
-        scene.draw_image(&brush, affine(transform));
+        scene.draw_image(&brush, affine(placement));
 
         scene.pop_layer();
     }
@@ -51,7 +59,7 @@ impl Gpu {
             return;
         }
 
-        for image in self.images.values() {
+        for image in self.images.values().flatten() {
             self.vello.borrow_mut().mark_override_image_dirty(image);
         }
 
@@ -65,17 +73,58 @@ impl Gpu {
     }
 
     // a shown image stays where it is, so where it lives says which image it is
-    fn image(&mut self, image: &Bitmap) -> ImageData {
+    fn image(&mut self, image: &Bitmap, level: usize) -> ImageData {
         let key = std::ptr::from_ref(image) as usize;
-
-        let converted = self.images.entry(key).or_insert_with(|| ImageData {
-            data: Blob::new(image.pixels.clone()),
-            format: ImageFormat::Rgba8,
-            alpha_type: ImageAlphaType::Alpha,
-            width: image.width(),
-            height: image.height(),
+        let levels = self.images.entry(key).or_insert_with(|| {
+            vec![image_data(
+                picture::premultiplied(image),
+                image.width(),
+                image.height(),
+            )]
         });
 
-        converted.clone()
+        while levels.len() <= level {
+            let previous = levels.last().expect("the original image is always cached");
+            let pixels = picture::halve(previous.data.data(), previous.width, previous.height);
+            levels.push(image_data(
+                pixels,
+                (previous.width / 2).max(1),
+                (previous.height / 2).max(1),
+            ));
+        }
+        levels[level].clone()
+    }
+}
+
+fn image_data(pixels: Vec<u8>, width: u32, height: u32) -> ImageData {
+    ImageData {
+        data: Blob::from(pixels),
+        format: ImageFormat::Rgba8,
+        alpha_type: ImageAlphaType::AlphaPremultiplied,
+        width,
+        height,
+    }
+}
+
+fn mip_level(transform: Transform, width: u32, height: u32) -> usize {
+    let scale = transform
+        .sx
+        .hypot(transform.ky)
+        .max(transform.kx.hypot(transform.sy));
+    let maximum = width.max(height).ilog2();
+    ((-scale.log2()).max(0.0) as u32).min(maximum) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn affine_images_pick_a_prefiltered_level_without_enlarging_it() {
+        let affine = Transform::from_scale(0.2, 0.23).post_concat(Transform::from_rotate(18.0));
+
+        assert_eq!(mip_level(affine, 801, 451), 2);
+        assert_eq!(mip_level(Transform::from_scale(0.9, 0.9), 32, 32), 0);
+        assert_eq!(mip_level(Transform::from_scale(0.001, 0.001), 6, 5), 2);
     }
 }

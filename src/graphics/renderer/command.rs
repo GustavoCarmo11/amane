@@ -7,14 +7,13 @@ use swash::FontRef;
 use crate::graphics::{Area, BezierPath, Cap, Color, Corners, Gradient, Transform};
 
 pub enum Command {
-    // one letter as a picture, at a whole device pixel; x and y are where its baseline starts
+    // one letter rasterized at the output scale, then placed at its baseline
     Glyph {
         font: FontRef<'static>,
         id: u16,
         size: f32,
         color: Color,
-        x: f32,
-        y: f32,
+        transform: Transform,
     },
 
     // a rounded rectangle, kept as one so the gpu can draw it without tracing its outline

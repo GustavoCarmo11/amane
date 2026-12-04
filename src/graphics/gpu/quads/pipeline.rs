@@ -19,7 +19,7 @@ impl Quads {
     pub fn new(device: &Device, queue: &Queue) -> Self {
         let inputs = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: None,
-            entries: &[quads_entry(), canvas_entry(), texture_entry(2, false)],
+            entries: &[quads_entry(), canvas_entry(), texture_entry(2, true)],
         });
 
         let picture_inputs = device.create_bind_group_layout(&BindGroupLayoutDescriptor {

@@ -4,7 +4,9 @@ use vello::peniko::{Blob, ImageAlphaType, ImageBrush, ImageData, ImageFormat, Im
 
 use swash::FontRef;
 
-use crate::graphics::Color;
+use crate::graphics::{Color, Transform};
+
+use super::convert::affine;
 use crate::graphics::letter;
 
 use super::Gpu;
@@ -46,8 +48,7 @@ impl Gpu {
         id: u16,
         size: f32,
         color: Color,
-        x: f32,
-        y: f32,
+        transform: Transform,
     ) {
         let key = (
             font.key.value(),
@@ -70,10 +71,9 @@ impl Gpu {
             return;
         };
 
-        // letters sit on whole pixels, so the nearest pixel is exact and stays sharp
-        let brush = ImageBrush::new(glyph.image.clone()).with_quality(ImageQuality::Low);
-
-        let placement = Affine::translate((f64::from(x + glyph.left), f64::from(y + glyph.top)));
+        let brush = ImageBrush::new(glyph.image.clone()).with_quality(ImageQuality::Medium);
+        let placement =
+            affine(transform) * Affine::translate((f64::from(glyph.left), f64::from(glyph.top)));
 
         scene.draw_image(&brush, placement);
     }

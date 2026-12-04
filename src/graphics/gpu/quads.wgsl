@@ -123,7 +123,8 @@ fn fragment(corner: Corner) -> @location(0) vec4<f32> {
     var amount = 0.0;
 
     if quad.shape.w == 1.0 {
-        amount = textureLoad(atlas, vec2<i32>(floor(corner.source)), 0).r;
+        let atlas_uv = corner.source / vec2<f32>(textureDimensions(atlas));
+        amount = textureSampleLevel(atlas, picture_sampler, atlas_uv, 0.0).r;
     } else {
         amount = coverage(rounded_rectangle(corner.point, quad.rect, quad.radius));
 

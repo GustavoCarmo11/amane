@@ -71,7 +71,7 @@ pub fn upload(device: &Device, queue: &Queue, image: &Bitmap) -> Texture {
     texture
 }
 
-fn premultiplied(image: &Bitmap) -> Vec<u8> {
+pub(super) fn premultiplied(image: &Bitmap) -> Vec<u8> {
     let mut pixels = image.pixels.to_vec();
 
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -86,7 +86,7 @@ fn premultiplied(image: &Bitmap) -> Vec<u8> {
 }
 
 // each pixel of the half size image is the average of the two by two it covers
-fn halve(pixels: &[u8], width: u32, height: u32) -> Vec<u8> {
+pub(super) fn halve(pixels: &[u8], width: u32, height: u32) -> Vec<u8> {
     let half_width = (width / 2).max(1);
     let half_height = (height / 2).max(1);
 

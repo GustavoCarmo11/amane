@@ -198,11 +198,17 @@ impl Gpu {
                 id,
                 size,
                 color,
-                x,
-                y,
-            } => self
-                .quads
-                .letter(&self.queue, font, id, size, color, x, y, clips),
+                transform,
+            } => self.quads.letter(
+                &self.queue,
+                font,
+                id,
+                size,
+                color,
+                transform.tx,
+                transform.ty,
+                clips,
+            ),
 
             Command::Image {
                 image,
@@ -346,7 +352,16 @@ fn route(command: &Command) -> Route {
             }
         }
 
-        Command::Glyph { .. } => Route::Quads,
+        Command::Glyph { transform, .. } => {
+            if transform
+                .even_scale()
+                .is_some_and(|scale| (scale - 1.0).abs() < 0.0001)
+            {
+                Route::Quads
+            } else {
+                Route::Vello
+            }
+        }
 
         Command::Image {
             transform,

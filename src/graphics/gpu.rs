@@ -69,8 +69,8 @@ pub struct Gpu {
     // one renderer for every window, see shared.rs
     vello: Rc<RefCell<vello::Renderer>>,
 
-    // images already turned into vello's form, keyed by where the loaded image lives
-    images: HashMap<usize, ImageData>,
+    // Prefiltered Vello image sizes, keyed by where the loaded image lives.
+    images: HashMap<usize, Vec<ImageData>>,
 
     // images this window keeps copies of, and the ones it drew this frame
     shown: HashMap<usize, Arc<Bitmap>>,

@@ -29,9 +29,8 @@ impl Gpu {
                 id,
                 size,
                 color,
-                x,
-                y,
-            } => self.draw_glyph(scene, font, id, size, color, x, y),
+                transform,
+            } => self.draw_glyph(scene, font, id, size, color, transform),
 
             Command::Fill {
                 path,
