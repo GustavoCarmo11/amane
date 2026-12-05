@@ -17,11 +17,6 @@ impl WaylandState {
             return;
         };
 
-        // monitors described before the lock is granted get their screens in locked()
-        if !session_lock.is_locked() {
-            return;
-        }
-
         let already_open = self.windows.iter().any(|window| {
             matches!(window.role, Role::Lock(_)) && window.output.as_ref() == Some(&output)
         });
@@ -69,8 +64,14 @@ impl WaylandState {
             return;
         };
 
-        // the lock screens open once the compositor answers that the session is locked
         self.session_lock = Some(session_lock);
+
+        // The compositor may wait for the first lock frame on each output
+        // before it sends locked, so create the surfaces with the request.
+        let outputs: Vec<WlOutput> = self.output.outputs().collect();
+        for output in outputs {
+            self.open_lock(output);
+        }
     }
 
     // runs on every wake, since that is when a finished pam check shows up
@@ -79,7 +80,9 @@ impl WaylandState {
             return;
         };
 
-        if !Lock::read().unlocked() {
+        // PAM may finish while the compositor is still presenting the first
+        // locked frame. The protocol allows unlock only after locked arrives.
+        if !session_lock.is_locked() || !Lock::read().unlocked() {
             return;
         }
 
@@ -110,11 +113,7 @@ impl WaylandState {
 
 impl SessionLockHandler for WaylandState {
     fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
-        let outputs: Vec<WlOutput> = self.output.outputs().collect();
-
-        for output in outputs {
-            self.open_lock(output);
-        }
+        self.end_lock_if_unlocked();
     }
 
     // the compositor refused, most likely because another locker already holds the session
