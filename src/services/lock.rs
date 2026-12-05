@@ -1,5 +1,8 @@
+use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::pam::{self, Session};
 use crate::changes;
@@ -19,8 +22,8 @@ pub struct Lock {
     // the last authentication attempt was rejected or failed
     failed: bool,
 
-    // the backend ends the lock once this is set, only pam sets it
-    unlocked: bool,
+    authenticated_at: Option<Instant>,
+    unlock_transition: Duration,
     attempt: Option<Arc<Session>>,
 }
 
@@ -43,8 +46,26 @@ impl Lock {
         self.failed
     }
 
+    /// Progress of the closing transition after successful authentication.
+    pub fn unlock_progress(&self) -> Option<f32> {
+        self.unlock_progress_at(Instant::now())
+    }
+
+    fn unlock_progress_at(&self, now: Instant) -> Option<f32> {
+        let elapsed = now.saturating_duration_since(self.authenticated_at?);
+        if elapsed >= self.unlock_transition {
+            return Some(1.0);
+        }
+        Some(elapsed.as_secs_f32() / self.unlock_transition.as_secs_f32())
+    }
+
     pub(crate) fn unlocked(&self) -> bool {
-        self.unlocked
+        self.unlock_ready_at(Instant::now())
+    }
+
+    fn unlock_ready_at(&self, now: Instant) -> bool {
+        self.authenticated_at
+            .is_some_and(|started| now.saturating_duration_since(started) >= self.unlock_transition)
     }
 
     /*
@@ -82,12 +103,22 @@ impl Lock {
      * and the screen unlocks only if it accepts the password
      */
     pub fn unlock(password: &str) {
-        let _ = Self::begin(PamConfig::new(PAM_SERVICE), Some(String::from(password)));
+        Self::unlock_with_transition(password, Duration::ZERO);
+    }
+
+    /// Checks the password immediately and keeps the session locked for
+    /// `duration` after PAM accepts it, allowing the view to animate out.
+    pub fn unlock_with_transition(password: &str, duration: Duration) {
+        let _ = Self::begin(
+            PamConfig::new(PAM_SERVICE),
+            Some(String::from(password)),
+            duration,
+        );
     }
 
     /// Starts interactive unlocking for the current user. Use `Pam` to read and answer prompts.
     pub fn authenticate(config: PamConfig) -> Result<(), PamError> {
-        Self::begin(config, None)
+        Self::begin(config, None, Duration::ZERO)
     }
 
     /// Cancels this lock's authentication attempt and keeps the session locked.
@@ -100,7 +131,7 @@ impl Lock {
             }
             lock.checking = false;
             lock.failed = false;
-            lock.unlocked = false;
+            lock.authenticated_at = None;
             attempt
         };
         if let Some(attempt) = attempt {
@@ -108,18 +139,25 @@ impl Lock {
         }
     }
 
-    fn begin(config: PamConfig, password: Option<String>) -> Result<(), PamError> {
+    fn begin(
+        config: PamConfig,
+        password: Option<String>,
+        unlock_transition: Duration,
+    ) -> Result<(), PamError> {
         let config = config.for_lock()?;
         let attempt = Arc::new(Session::default());
         {
             let mut lock = Self::write();
-            if lock.checking {
+            if lock.checking
+                || (lock.authenticated_at.is_some() && !lock.unlock_transition.is_zero())
+            {
                 lock.quiet();
                 return Err(PamError::Busy);
             }
             lock.checking = true;
             lock.failed = false;
-            lock.unlocked = false;
+            lock.authenticated_at = None;
+            lock.unlock_transition = unlock_transition;
             lock.attempt = Some(attempt.clone());
         }
         // Views can read both services in either order, so their write guards must never overlap.
@@ -146,6 +184,49 @@ impl Lock {
         lock.attempt = None;
         lock.checking = false;
         lock.failed = matches!(result, PamResult::Rejected(_) | PamResult::Error(_));
-        lock.unlocked = !attempt.aborted() && *result == PamResult::Success;
+        let authenticated_at =
+            (!attempt.aborted() && *result == PamResult::Success).then(Instant::now);
+        lock.authenticated_at = authenticated_at;
+        let duration = lock.unlock_transition;
+        drop(lock);
+
+        if let Some(started) = authenticated_at
+            && !duration.is_zero()
+        {
+            // Wake even if no output can deliver frame callbacks. The backend
+            // still checks authentication and the transition's deadline.
+            thread::spawn(move || {
+                thread::sleep(duration.saturating_sub(started.elapsed()));
+                changes::mark(TypeId::of::<Self>());
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_progress_does_not_release_the_lock_early() {
+        let started = Instant::now();
+        let duration = Duration::from_millis(320);
+        let mut lock = Lock {
+            unlock_transition: duration,
+            ..Lock::default()
+        };
+
+        assert_eq!(lock.unlock_progress_at(started), None);
+        assert!(!lock.unlock_ready_at(started + duration));
+
+        lock.authenticated_at = Some(started);
+        let halfway = started + duration / 2;
+        assert_eq!(lock.unlock_progress_at(halfway), Some(0.5));
+        assert!(!lock.unlock_ready_at(halfway));
+        assert_eq!(lock.unlock_progress_at(started + duration), Some(1.0));
+        assert!(lock.unlock_ready_at(started + duration));
+
+        lock.authenticated_at = None;
+        assert!(!lock.unlock_ready_at(started + duration));
     }
 }
