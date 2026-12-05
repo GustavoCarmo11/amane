@@ -1,8 +1,10 @@
 mod field;
 mod fields;
+mod motion;
 mod targets;
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::graphics::{Area, Renderer};
 use crate::input::{Target, focus};
@@ -25,6 +27,7 @@ pub struct TextInput {
     size: f32,
     color: Color,
     width: Size,
+    animation: Option<(Color, Duration)>,
 
     // shows a dot in place of each letter
     password: bool,
@@ -44,6 +47,7 @@ impl TextInput {
             size: 16.0,
             color: Color::BLACK,
             width: Size::Parent,
+            animation: None,
             password: false,
             focused: false,
             on_change: None,
@@ -65,6 +69,13 @@ impl TextInput {
 
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
+
+        self
+    }
+
+    /// Animates the placeholder and caret, and blinks the caret while focused.
+    pub fn animated(mut self, caret_color: Color, duration: Duration) -> Self {
+        self.animation = Some((caret_color, duration));
 
         self
     }
@@ -96,6 +107,7 @@ impl TextInput {
         };
 
         fields::set(id, field);
+        motion::reset(id);
     }
 
     // runs after every change to the text, with the whole new text
@@ -125,15 +137,9 @@ impl TextInput {
         Text::new(content).size(self.size).color(color)
     }
 
-    fn draw_cursor(&self, renderer: &mut Renderer, area: Area) {
-        let field = fields::get(self.id);
-
+    fn cursor_offset(&self, field: &Field, area: Area) -> f32 {
         let before = self.label(self.shown(&field.before_cursor()), self.color);
-        let offset = before.width().resolve(area.width);
-
-        let cursor = Area::new(area.x + offset, area.y, CURSOR_WIDTH, area.height);
-
-        renderer.rectangle(cursor, self.color, 0.0.into());
+        before.width().resolve(area.width)
     }
 }
 
@@ -147,24 +153,38 @@ impl Widget for TextInput {
     }
 
     fn draw(&self, renderer: &mut Renderer, area: Area) {
-        let text = fields::get(self.id).text;
-
-        // the placeholder is the text color at half strength
-        let faded = Color::rgba(self.color.r, self.color.g, self.color.b, self.color.a / 2);
-
-        let label = if text.is_empty() {
-            self.label(self.placeholder.as_str(), faded)
-        } else {
-            self.label(self.shown(&text), self.color)
-        };
-
+        let field = fields::get(self.id);
+        let focused = focus::has(self.id);
+        let empty = field.text.is_empty();
+        let mut placeholder = if empty { 1.0 } else { 0.0 };
+        let mut cursor = focused.then(|| (self.cursor_offset(&field, area), self.color, 0.0));
+        let mut text_area = area;
+        if let Some((color, duration)) = self.animation {
+            let focused = focused || self.focused;
+            let target = self.cursor_offset(&field, area);
+            let state = motion::sample(self.id, &field, focused, target, duration);
+            placeholder = state.placeholder;
+            let scroll = (state.x + CURSOR_WIDTH - area.width).max(0.0);
+            text_area.x -= scroll;
+            cursor = focused.then(|| (state.x, opacity(color, state.caret), CURSOR_WIDTH * 0.5));
+        }
         // text longer than the input is cut off at its edge
         let mut inside = renderer.group();
 
-        label.draw(&mut inside, area);
-
-        if focus::has(self.id) {
-            self.draw_cursor(&mut inside, area);
+        if placeholder > 0.0 {
+            self.label(
+                self.placeholder.as_str(),
+                opacity(self.color, 0.5 * placeholder),
+            )
+            .draw(&mut inside, area);
+        }
+        if !empty {
+            self.label(self.shown(&field.text), self.color)
+                .draw(&mut inside, text_area);
+        }
+        if let Some((offset, color, radius)) = cursor {
+            let caret = Area::new(text_area.x + offset, area.y, CURSOR_WIDTH, area.height);
+            inside.rectangle(caret, color, radius.into());
         }
 
         renderer.clip(inside, area, 0.0.into());
@@ -173,4 +193,13 @@ impl Widget for TextInput {
     fn collect_targets(&self, area: Area, targets: &mut Vec<Target>) {
         targets::collect_targets(self, area, targets);
     }
+}
+
+fn opacity(color: Color, amount: f32) -> Color {
+    Color::rgba(
+        color.r,
+        color.g,
+        color.b,
+        (f32::from(color.a) * amount).round() as u8,
+    )
 }
