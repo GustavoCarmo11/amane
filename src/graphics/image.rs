@@ -152,6 +152,10 @@ pub fn read(path: &Path) -> Option<Bitmap> {
     None
 }
 
+pub(crate) fn blurred_png(bytes: &[u8], radius: u32) -> Option<Bitmap> {
+    decode_png(bytes).map(|bitmap| soften::soften(bitmap, radius))
+}
+
 fn decode_png(bytes: &[u8]) -> Option<Bitmap> {
     let mut decoder = Decoder::new(Cursor::new(bytes));
 

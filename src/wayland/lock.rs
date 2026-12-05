@@ -65,6 +65,7 @@ impl WaylandState {
         };
 
         self.session_lock = Some(session_lock);
+        Lock::set_active(true);
 
         // The compositor may wait for the first lock frame on each output
         // before it sends locked, so create the surfaces with the request.
@@ -89,6 +90,7 @@ impl WaylandState {
         session_lock.unlock();
 
         self.session_lock = None;
+        Lock::set_active(false);
 
         self.close_lock_screens();
 
@@ -121,6 +123,7 @@ impl SessionLockHandler for WaylandState {
         eprintln!("amane: the compositor refused or ended the session lock");
 
         self.session_lock = None;
+        Lock::set_active(false);
 
         self.close_lock_screens();
     }

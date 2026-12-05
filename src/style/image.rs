@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::graphics::{Area, image};
 
+#[derive(Clone)]
 pub struct Image {
-    pub(crate) path: PathBuf,
+    source: Source,
     pub(crate) fit: Fit,
 
     // the size it is shrunk to cover when decoded, none keeps every pixel
@@ -11,6 +13,12 @@ pub struct Image {
 
     // how far the decoded copy is blurred, in its own pixels
     pub(crate) blur: u32,
+}
+
+#[derive(Clone)]
+enum Source {
+    Path(PathBuf),
+    Bitmap(Arc<image::Bitmap>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +36,7 @@ pub enum Fit {
 impl Image {
     pub fn cover(path: impl Into<PathBuf>) -> Self {
         Self {
-            path: path.into(),
+            source: Source::Path(path.into()),
             fit: Fit::Cover,
             thumbnail: None,
             blur: 0,
@@ -37,7 +45,7 @@ impl Image {
 
     pub fn contain(path: impl Into<PathBuf>) -> Self {
         Self {
-            path: path.into(),
+            source: Source::Path(path.into()),
             fit: Fit::Contain,
             thumbnail: None,
             blur: 0,
@@ -46,10 +54,29 @@ impl Image {
 
     pub fn stretch(path: impl Into<PathBuf>) -> Self {
         Self {
-            path: path.into(),
+            source: Source::Path(path.into()),
             fit: Fit::Stretch,
             thumbnail: None,
             blur: 0,
+        }
+    }
+
+    /// Decodes and blurs a PNG in memory, retaining only the blurred bitmap.
+    /// Run this off the render thread for large inputs.
+    pub fn cover_blurred_png(bytes: &[u8], radius: u32) -> Option<Self> {
+        let bitmap = image::blurred_png(bytes, radius)?;
+        Some(Self {
+            source: Source::Bitmap(Arc::new(bitmap)),
+            fit: Fit::Cover,
+            thumbnail: None,
+            blur: 0,
+        })
+    }
+
+    pub(crate) fn bitmap(&self) -> Option<Arc<image::Bitmap>> {
+        match &self.source {
+            Source::Path(path) => image::load(path, self.thumbnail, self.blur),
+            Source::Bitmap(bitmap) => Some(bitmap.clone()),
         }
     }
 

@@ -17,6 +17,7 @@ const PAM_SERVICE: &str = "login";
 // what the lock screen shows while App::lock holds the session
 #[derive(Default)]
 pub struct Lock {
+    active: bool,
     checking: bool,
 
     // the last authentication attempt was rejected or failed
@@ -37,6 +38,15 @@ impl Service for Lock {
 }
 
 impl Lock {
+    /// Whether the Wayland backend has a pending or active session lock.
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
+    pub(crate) fn set_active(active: bool) {
+        Self::write().active = active;
+    }
+
     // an authentication attempt is in progress
     pub fn checking(&self) -> bool {
         self.checking
