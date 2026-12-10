@@ -1,3 +1,5 @@
+use std::{env, fs::File, io};
+
 use smithay_client_toolkit::session_lock::{
     SessionLock, SessionLockHandler, SessionLockSurface, SessionLockSurfaceConfigure,
 };
@@ -55,6 +57,14 @@ impl WaylandState {
             return;
         }
 
+        let dev_restart_guard = match dev_restart_guard() {
+            Ok(guard) => guard,
+            Err(error) => {
+                eprintln!("amane: lock request interrupted by development restart: {error}");
+                return;
+            }
+        };
+
         Lock::reset();
 
         // a compositor without ext-session-lock cannot lock, which must not take the shell down
@@ -65,6 +75,7 @@ impl WaylandState {
         };
 
         self.session_lock = Some(session_lock);
+        self.dev_restart_guard = dev_restart_guard;
         Lock::set_active(true);
 
         // The compositor may wait for the first lock frame on each output
@@ -101,6 +112,8 @@ impl WaylandState {
         self.connection
             .flush()
             .expect("failed to send unlock to the compositor");
+
+        self.dev_restart_guard = None;
     }
 
     fn close_lock_screens(&mut self) {
@@ -111,6 +124,15 @@ impl WaylandState {
             self.running = false;
         }
     }
+}
+
+fn dev_restart_guard() -> io::Result<Option<File>> {
+    let Some(path) = env::var_os("AMANE_DEV_RESTART_GUARD") else {
+        return Ok(None);
+    };
+    let file = File::options().write(true).open(path)?;
+    file.try_lock()?;
+    Ok(Some(file))
 }
 
 impl SessionLockHandler for WaylandState {
@@ -126,6 +148,7 @@ impl SessionLockHandler for WaylandState {
         Lock::set_active(false);
 
         self.close_lock_screens();
+        self.dev_restart_guard = None;
     }
 
     fn configure(

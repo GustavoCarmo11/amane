@@ -38,6 +38,8 @@ use wayland_client::{
     protocol::{wl_keyboard::WlKeyboard, wl_surface::WlSurface},
 };
 
+use std::fs::File;
+
 use crate::ipc::IpcHandlers;
 use crate::scale::ScaleFactor;
 use crate::window::NamedWindow;
@@ -56,6 +58,9 @@ struct WaylandState {
 
     // keys do not say which window they are for, so the window that has focus is kept
     keyboard_focus: Option<WlSurface>,
+
+    // modifier state is delivered separately from key press events
+    control_down: bool,
 
     registry: RegistryState,
     output: OutputState,
@@ -78,6 +83,7 @@ struct WaylandState {
     lock_view: Option<fn(&Monitor) -> LayerWindow>,
     lock_state: Option<SessionLockState>,
     session_lock: Option<SessionLock>,
+    dev_restart_guard: Option<File>,
     connection: Connection,
 
     // kept so they can be released when the mouse or keyboard is unplugged
@@ -143,6 +149,8 @@ impl WaylandApp {
 
             keyboard_focus: None,
 
+            control_down: false,
+
             registry: RegistryState::new(&globals),
             output: OutputState::new(&globals, &qh),
             seat: SeatState::new(&globals, &qh),
@@ -158,6 +166,7 @@ impl WaylandApp {
             lock_view,
             lock_state: None,
             session_lock: None,
+            dev_restart_guard: None,
             connection: connection.clone(),
 
             pointer_device: None,
