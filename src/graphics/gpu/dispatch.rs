@@ -59,7 +59,16 @@ impl Gpu {
                 area,
                 radius,
                 clip_transform,
-            } => self.draw_image(scene, image, transform, area, radius, clip_transform),
+                sampling_scale,
+            } => self.draw_image(
+                scene,
+                image,
+                transform,
+                area,
+                radius,
+                clip_transform,
+                sampling_scale,
+            ),
 
             Command::Shadow {
                 area,

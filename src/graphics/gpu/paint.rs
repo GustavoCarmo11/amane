@@ -366,9 +366,13 @@ fn route(command: &Command) -> Route {
         Command::Image {
             transform,
             clip_transform,
+            sampling_scale,
             ..
         } => {
-            if straight(*transform) && clip_transform.even_scale().is_some() {
+            if sampling_scale.is_none()
+                && straight(*transform)
+                && clip_transform.even_scale().is_some()
+            {
                 Route::Quads
             } else {
                 Route::Vello
@@ -434,6 +438,33 @@ fn device_mask(area: Area, radius: Corners, transform: Transform) -> Option<Clip
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stable_images_keep_the_same_rendering_path_and_sampling_scale_during_stretch() {
+        use crate::graphics::{Renderer, image::Bitmap};
+        use std::sync::Arc;
+
+        let area = Area::new(0.0, 0.0, 20.0, 20.0);
+        for transform in [Transform::IDENTITY, Transform::from_scale(0.97, 1.03)] {
+            let mut renderer = Renderer::new(1.5);
+            renderer.transformed(transform, |renderer| {
+                renderer.image(
+                    area,
+                    Corners::default(),
+                    Arc::new(Bitmap::empty()),
+                    area,
+                    true,
+                );
+            });
+            let commands = renderer.finish();
+            let command = &commands[0];
+            let Command::Image { sampling_scale, .. } = command else {
+                panic!("expected an image");
+            };
+            assert_eq!(*sampling_scale, Some(30.0));
+            assert!(matches!(route(command), Route::Vello));
+        }
+    }
 
     #[test]
     fn scales_masks_in_device_pixels_and_keeps_subpixel_masks_in_vello() {

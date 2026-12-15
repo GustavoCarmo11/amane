@@ -7,6 +7,7 @@ use crate::graphics::{Area, image};
 pub struct Image {
     source: Source,
     pub(crate) fit: Fit,
+    pub(crate) stable_sampling: bool,
 
     // the size it is shrunk to cover when decoded, none keeps every pixel
     pub(crate) thumbnail: Option<(u32, u32)>,
@@ -39,6 +40,7 @@ impl Image {
             source: Source::Path(path.into()),
             fit: Fit::Cover,
             thumbnail: None,
+            stable_sampling: false,
             blur: 0,
         }
     }
@@ -48,6 +50,7 @@ impl Image {
             source: Source::Path(path.into()),
             fit: Fit::Contain,
             thumbnail: None,
+            stable_sampling: false,
             blur: 0,
         }
     }
@@ -57,6 +60,7 @@ impl Image {
             source: Source::Path(path.into()),
             fit: Fit::Stretch,
             thumbnail: None,
+            stable_sampling: false,
             blur: 0,
         }
     }
@@ -69,8 +73,16 @@ impl Image {
             source: Source::Bitmap(Arc::new(bitmap)),
             fit: Fit::Cover,
             thumbnail: None,
+            stable_sampling: false,
             blur: 0,
         })
+    }
+
+    /// Uses the same image filter and layout-based mip level during affine animation.
+    pub fn stable_sampling(mut self) -> Self {
+        self.stable_sampling = true;
+
+        self
     }
 
     pub(crate) fn bitmap(&self) -> Option<Arc<image::Bitmap>> {

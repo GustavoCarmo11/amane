@@ -60,7 +60,14 @@ impl Renderer {
         });
     }
 
-    pub fn image(&mut self, area: Area, radius: Corners, image: Arc<Bitmap>, placement: Area) {
+    pub fn image(
+        &mut self,
+        area: Area,
+        radius: Corners,
+        image: Arc<Bitmap>,
+        placement: Area,
+        stable_sampling: bool,
+    ) {
         // an empty rectangle shows none of the image
         if area.width <= 0.0 || area.height <= 0.0 {
             return;
@@ -79,6 +86,9 @@ impl Renderer {
         );
 
         let transform = image_transform.post_concat(self.transform);
+        // Use layout size and output scale, so transient stretches cannot change mip levels.
+        let sampling_scale =
+            stable_sampling.then(|| self.raster_scale * horizontal_scale.max(vertical_scale));
 
         // the image can reach past the rectangle, the clip keeps it inside the rounded shape
         self.commands.push(Command::Image {
@@ -87,6 +97,7 @@ impl Renderer {
             area,
             radius,
             clip_transform: self.transform,
+            sampling_scale,
         });
     }
 

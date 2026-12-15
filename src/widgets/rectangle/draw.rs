@@ -126,7 +126,7 @@ fn paint_image(fill: &Image, renderer: &mut Renderer, area: Area, radius: Corner
 
     let placement = fill.fit.place(area, image_width, image_height);
 
-    renderer.image(area, radius, image, placement);
+    renderer.image(area, radius, image, placement, fill.stable_sampling);
 }
 
 // drawn before the fill, so the fill covers the part under the rectangle

@@ -63,6 +63,7 @@ pub enum Command {
         area: Area,
         radius: Corners,
         clip_transform: Transform,
+        sampling_scale: Option<f32>,
     },
 
     // a soft copy of the rounded rectangle, blur is in logical pixels

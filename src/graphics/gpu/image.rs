@@ -10,6 +10,7 @@ use super::convert::{affine, bezier};
 use super::{Gpu, picture};
 
 impl Gpu {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_image(
         &mut self,
         scene: &mut Scene,
@@ -18,6 +19,7 @@ impl Gpu {
         area: Area,
         radius: Corners,
         clip_transform: Transform,
+        sampling_scale: Option<f32>,
     ) {
         let Some(clip) = area.trace(radius) else {
             return;
@@ -27,7 +29,8 @@ impl Gpu {
 
         // Vello filters a single image level. Prepare a smaller source before
         // filtering an affine image that is much smaller than its bitmap.
-        let level = mip_level(transform, image.width(), image.height());
+        let scale = sampling_scale.unwrap_or_else(|| image_scale(transform));
+        let level = mip_level(scale, image.width(), image.height());
         let source = self.image(&image, level);
         let to_original = Transform::from_scale(
             image.width() as f32 / source.width as f32,
@@ -106,11 +109,14 @@ fn image_data(pixels: Vec<u8>, width: u32, height: u32) -> ImageData {
     }
 }
 
-fn mip_level(transform: Transform, width: u32, height: u32) -> usize {
-    let scale = transform
+fn image_scale(transform: Transform) -> f32 {
+    transform
         .sx
         .hypot(transform.ky)
-        .max(transform.kx.hypot(transform.sy));
+        .max(transform.kx.hypot(transform.sy))
+}
+
+fn mip_level(scale: f32, width: u32, height: u32) -> usize {
     let maximum = width.max(height).ilog2();
     ((-scale.log2()).max(0.0) as u32).min(maximum) as usize
 }
@@ -123,8 +129,8 @@ mod tests {
     fn affine_images_pick_a_prefiltered_level_without_enlarging_it() {
         let affine = Transform::from_scale(0.2, 0.23).post_concat(Transform::from_rotate(18.0));
 
-        assert_eq!(mip_level(affine, 801, 451), 2);
-        assert_eq!(mip_level(Transform::from_scale(0.9, 0.9), 32, 32), 0);
-        assert_eq!(mip_level(Transform::from_scale(0.001, 0.001), 6, 5), 2);
+        assert_eq!(mip_level(image_scale(affine), 801, 451), 2);
+        assert_eq!(mip_level(0.9, 32, 32), 0);
+        assert_eq!(mip_level(0.001, 6, 5), 2);
     }
 }
