@@ -123,7 +123,11 @@ fn fragment(corner: Corner) -> @location(0) vec4<f32> {
     var amount = 0.0;
 
     if quad.shape.w == 1.0 {
-        let atlas_uv = corner.source / vec2<f32>(textureDimensions(atlas));
+        // Fractional placement can filter across the allocation edges, where
+        // gaps in a reused atlas may still contain pixels from old glyphs.
+        let half_texel = vec2<f32>(0.5);
+        let texel = clamp(corner.source, quad.source.xy + half_texel, quad.source.zw - half_texel);
+        let atlas_uv = texel / vec2<f32>(textureDimensions(atlas));
         amount = textureSampleLevel(atlas, picture_sampler, atlas_uv, 0.0).r;
     } else {
         amount = coverage(rounded_rectangle(corner.point, quad.rect, quad.radius));

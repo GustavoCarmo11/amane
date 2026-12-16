@@ -134,23 +134,29 @@ mod tests {
 
     use vello::wgpu::{
         BufferDescriptor, BufferUsages, DeviceDescriptor, Extent3d, Instance, InstanceDescriptor,
-        MapMode, PollType, RequestAdapterOptions, TexelCopyBufferInfo, TexelCopyBufferLayout,
+        MapMode, Origin3d, PollType, Queue, RequestAdapterOptions, TexelCopyBufferInfo,
+        TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
     };
 
     use crate::graphics::gpu::wait::wait;
-    use crate::graphics::{Area, Color, Corners};
+    use crate::graphics::{Area, Color, Corners, Weight, font};
 
     use super::super::Clips;
     use super::*;
 
-    #[test]
-    #[ignore = "requires a graphics adapter"]
-    fn erases_rounded_masks_without_changing_later_drawing() {
+    const ROW_BYTES: u32 = 256;
+
+    fn device() -> (Device, Queue) {
         let instance = Instance::new(InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = wait(instance.request_adapter(&RequestAdapterOptions::default()))
             .expect("failed to find a gpu");
-        let (device, queue) =
-            wait(adapter.request_device(&DeviceDescriptor::default())).expect("failed to open gpu");
+        wait(adapter.request_device(&DeviceDescriptor::default())).expect("failed to open gpu")
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn erases_rounded_masks_without_changing_later_drawing() {
+        let (device, queue) = device();
         let canvas = texture::canvas(&device, 16, 16);
         let mut quads = Quads::new(&device, &queue);
 
@@ -192,9 +198,81 @@ mod tests {
         );
         quads.draw(&device, &mut encoder, &canvas);
 
+        let pixels = read_pixels(&device, &queue, &canvas, encoder);
+        assert_eq!(pixel(&pixels, 8, 8), [0, 0, 0, 0]);
+        assert_eq!(pixel(&pixels, 4, 4), [0, 0, 255, 255]);
+        assert_eq!(pixel(&pixels, 1, 1), [0, 0, 191, 191]);
+        assert_eq!(pixel(&pixels, 8, 14), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn fractional_glyph_edges_do_not_sample_old_atlas_pixels() {
+        let (device, queue) = device();
+        let canvas = texture::canvas(&device, 48, 48);
+        let mut quads = Quads::new(&device, &queue);
+
+        // Model a reused atlas with old pixels around the glyph's new slot.
+        queue.write_texture(
+            TexelCopyTextureInfo {
+                texture: quads.atlas.texture(),
+                mip_level: 0,
+                origin: Origin3d::ZERO,
+                aspect: TextureAspect::All,
+            },
+            &[255; 32 * 32],
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(32),
+                rows_per_image: Some(32),
+            },
+            Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+        );
+        let font = font::load_weighted(None, Weight::Regular);
+        let size = 20.0;
+        let glyph = font::measure_letter(font, 'A', size);
+        let letter = quads
+            .atlas
+            .letter(&queue, glyph.font, glyph.id, size)
+            .expect("expected a rasterized A");
+        assert!(letter.width < 32 && letter.height < 32);
+
+        quads.letter(
+            &queue,
+            glyph.font,
+            glyph.id,
+            size,
+            Color::WHITE,
+            4.75 - letter.left,
+            4.75 - letter.top,
+            Clips::default(),
+        );
+        let mut encoder = device.create_command_encoder(&Default::default());
+        quads.draw(&device, &mut encoder, &canvas);
+        let pixels = read_pixels(&device, &queue, &canvas, encoder);
+
+        assert!(
+            (5..4 + letter.height)
+                .any(|y| (5..4 + letter.width).any(|x| pixel(&pixels, x, y)[3] > 0))
+        );
+        // The last pixel center is a quarter of a texel inside each edge.
+        assert_eq!(pixel(&pixels, 4 + letter.width, 5), [0; 4]);
+        assert_eq!(pixel(&pixels, 5, 4 + letter.height), [0; 4]);
+    }
+
+    fn read_pixels(
+        device: &Device,
+        queue: &Queue,
+        canvas: &Texture,
+        mut encoder: CommandEncoder,
+    ) -> Vec<u8> {
         let readback = device.create_buffer(&BufferDescriptor {
             label: None,
-            size: 256 * 16,
+            size: u64::from(ROW_BYTES * canvas.height()),
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -204,13 +282,13 @@ mod tests {
                 buffer: &readback,
                 layout: TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(256),
-                    rows_per_image: Some(16),
+                    bytes_per_row: Some(ROW_BYTES),
+                    rows_per_image: Some(canvas.height()),
                 },
             },
             Extent3d {
-                width: 16,
-                height: 16,
+                width: canvas.width(),
+                height: canvas.height(),
                 depth_or_array_layers: 1,
             },
         );
@@ -222,11 +300,11 @@ mod tests {
         device.poll(PollType::wait_indefinitely()).unwrap();
         receive.recv().unwrap().unwrap();
 
-        let pixels = readback.slice(..).get_mapped_range().unwrap();
-        let pixel = |x: usize, y: usize| &pixels[y * 256 + x * 4..y * 256 + x * 4 + 4];
-        assert_eq!(pixel(8, 8), [0, 0, 0, 0]);
-        assert_eq!(pixel(4, 4), [0, 0, 255, 255]);
-        assert_eq!(pixel(1, 1), [0, 0, 191, 191]);
-        assert_eq!(pixel(8, 14), [255, 0, 0, 255]);
+        readback.slice(..).get_mapped_range().unwrap().to_vec()
+    }
+
+    fn pixel(pixels: &[u8], x: u32, y: u32) -> &[u8] {
+        let offset = (y * ROW_BYTES + x * 4) as usize;
+        &pixels[offset..offset + 4]
     }
 }
