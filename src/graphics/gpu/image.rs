@@ -37,7 +37,7 @@ impl Gpu {
             image.height() as f32 / source.height as f32,
         );
         let placement = to_original.post_concat(transform);
-        let brush = ImageBrush::new(source).with_quality(ImageQuality::High);
+        let brush = ImageBrush::new(source).with_quality(image_quality(sampling_scale, level));
 
         scene.push_clip_layer(Fill::NonZero, affine(clip_transform), &bezier(&clip));
 
@@ -121,6 +121,22 @@ fn mip_level(scale: f32, width: u32, height: u32) -> usize {
     ((-scale.log2()).max(0.0) as u32).min(maximum) as usize
 }
 
+fn image_quality(sampling_scale: Option<f32>, level: usize) -> ImageQuality {
+    // A prepared preview near one texel per pixel needs only subpixel
+    // interpolation. Mitchell filtering averages neighboring texels even
+    // at pixel centers, softening details already filtered by the mip level.
+    // The layout scale keeps the filter independent of the panel's wobble.
+    let near_native = sampling_scale.is_some_and(|scale| {
+        let mip_scale = scale * (1_u32 << level) as f32;
+        (mip_scale - 1.0).abs() <= 1.0 / 64.0
+    });
+    if near_native {
+        ImageQuality::Medium
+    } else {
+        ImageQuality::High
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +148,14 @@ mod tests {
         assert_eq!(mip_level(image_scale(affine), 801, 451), 2);
         assert_eq!(mip_level(0.9, 32, 32), 0);
         assert_eq!(mip_level(0.001, 6, 5), 2);
+    }
+
+    #[test]
+    fn stable_previews_keep_native_mip_detail() {
+        assert_eq!(image_quality(Some(1.0), 0), ImageQuality::Medium);
+        assert_eq!(image_quality(Some(0.5), 1), ImageQuality::Medium);
+        assert_eq!(image_quality(Some(0.497), 1), ImageQuality::Medium);
+        assert_eq!(image_quality(Some(0.31), 1), ImageQuality::High);
+        assert_eq!(image_quality(None, 0), ImageQuality::High);
     }
 }
