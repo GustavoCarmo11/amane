@@ -68,16 +68,33 @@ impl Gpu {
     }
 
     pub(super) fn lay(&self, source: &Texture, canvas: &Texture, opacity: f32, premultiply: bool) {
+        self.lay_at(source, canvas, opacity, premultiply, [0, 0]);
+    }
+
+    pub(super) fn lay_at(
+        &self,
+        source: &Texture,
+        canvas: &Texture,
+        opacity: f32,
+        premultiply: bool,
+        origin: [u32; 2],
+    ) {
         let premultiply = if premultiply { 1.0 } else { 0.0 };
 
         let mut encoder = self.take_encoder();
 
-        self.composite.run(
+        self.composite.run_region(
             &self.device,
             &mut encoder,
             &texture::view(source),
             &texture::view(canvas),
-            [opacity, premultiply, 0.0, 0.0],
+            [opacity, premultiply, origin[0] as f32, origin[1] as f32],
+            (source.width() != canvas.width() || source.height() != canvas.height()).then_some([
+                origin[0],
+                origin[1],
+                source.width(),
+                source.height(),
+            ]),
         );
 
         self.keep_encoder(encoder);

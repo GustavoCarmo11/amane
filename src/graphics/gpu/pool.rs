@@ -33,6 +33,25 @@ impl Gpu {
         self.spare.push(texture);
     }
 
+    pub(super) fn trim_cropped_spares(&mut self, width: u32, height: u32) {
+        // Crop sizes can change every few frames. Keep recent allocations
+        // within a budget without evicting the regular full-window surfaces.
+        let mut remaining = 32 * 1024 * 1024;
+        self.spare.reverse();
+        self.spare.retain(|texture| {
+            if texture.width() == width && texture.height() == height {
+                return true;
+            }
+            let bytes = u64::from(texture.width()) * u64::from(texture.height()) * 4;
+            if bytes > remaining {
+                return false;
+            }
+            remaining -= bytes;
+            true
+        });
+        self.spare.reverse();
+    }
+
     fn take(&mut self, width: u32, height: u32, usage: TextureUsages) -> Option<Texture> {
         let fits = |texture: &Texture| {
             texture.width() == width && texture.height() == height && texture.usage() == usage

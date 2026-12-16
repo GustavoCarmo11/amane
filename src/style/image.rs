@@ -78,6 +78,17 @@ impl Image {
         })
     }
 
+    /// Builds an opaque cover image from tightly packed, top-down RGB pixels.
+    pub fn cover_rgb(width: u32, height: u32, pixels: &[u8]) -> Option<Self> {
+        Some(Self {
+            source: Source::Bitmap(Arc::new(image::from_rgb(width, height, pixels)?)),
+            fit: Fit::Cover,
+            thumbnail: None,
+            stable_sampling: false,
+            blur: 0,
+        })
+    }
+
     /// Uses the same image filter and layout-based mip level during affine animation.
     pub fn stable_sampling(mut self) -> Self {
         self.stable_sampling = true;

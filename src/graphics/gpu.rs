@@ -10,6 +10,7 @@ mod forget;
 mod glyph;
 mod gradient;
 mod group;
+mod group_region;
 mod image;
 mod paint;
 mod painted;

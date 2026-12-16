@@ -138,6 +138,7 @@ mod tests {
         TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
     };
 
+    use crate::graphics::gpu::pass::Pass;
     use crate::graphics::gpu::wait::wait;
     use crate::graphics::{Area, Color, Corners, Weight, font};
 
@@ -262,6 +263,45 @@ mod tests {
         // The last pixel center is a quarter of a texel inside each edge.
         assert_eq!(pixel(&pixels, 4 + letter.width, 5), [0; 4]);
         assert_eq!(pixel(&pixels, 5, 4 + letter.height), [0; 4]);
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn composites_a_cropped_group_at_its_original_pixel_origin() {
+        use vello::wgpu::{BlendState, TextureFormat};
+
+        let (device, queue) = device();
+        let source = texture::canvas(&device, 4, 4);
+        let canvas = texture::canvas(&device, 16, 16);
+        let mut quads = Quads::new(&device, &queue);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        quads.rectangle(
+            Area::new(0.0, 0.0, 2.0, 2.0),
+            Corners::default(),
+            Color::BLUE,
+            Clips::default(),
+        );
+        quads.draw(&device, &mut encoder, &source);
+
+        let composite = Pass::new(
+            &device,
+            "composite",
+            TextureFormat::Rgba8Unorm,
+            Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
+        composite.run_region(
+            &device,
+            &mut encoder,
+            &texture::view(&source),
+            &texture::view(&canvas),
+            [0.5, 0.0, 6.0, 8.0],
+            Some([6, 8, 4, 4]),
+        );
+        let pixels = read_pixels(&device, &queue, &canvas, encoder);
+        assert_eq!(pixel(&pixels, 6, 8), [0, 0, 128, 128]);
+        assert_eq!(pixel(&pixels, 7, 9), [0, 0, 128, 128]);
+        assert_eq!(pixel(&pixels, 8, 9), [0; 4]);
+        assert_eq!(pixel(&pixels, 5, 8), [0; 4]);
     }
 
     fn read_pixels(

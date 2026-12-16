@@ -51,6 +51,7 @@ impl Gpu {
         self.forget_unshown();
 
         self.forget_unpainted();
+        self.trim_cropped_spares(width, height);
 
         // presenting attaches the frame to the wayland surface and commits it
         self.queue.present(frame);

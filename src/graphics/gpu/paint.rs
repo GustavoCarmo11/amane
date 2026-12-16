@@ -8,6 +8,7 @@ use crate::graphics::{Area, Corners, Transform};
 
 use super::Gpu;
 use super::convert::bezier;
+use super::group_region::Region;
 use super::quads::{Clip, Clips};
 
 /*
@@ -127,8 +128,8 @@ impl Gpu {
      * where its parts overlap they don't show through each other; a clip holding
      * a blur, cut or shader is drawn apart too, so those only see the clip's drawing
      */
-    fn draw_on_own_canvas(&mut self, command: Command, canvas: &Texture, clips: Clips) {
-        let (commands, opacity, clipped_to) = match command {
+    fn draw_on_own_canvas(&mut self, command: Command, canvas: &Texture, mut clips: Clips) {
+        let (mut commands, opacity, clipped_to) = match command {
             Command::Group { commands, opacity } => (commands, opacity, None),
 
             Command::Clip {
@@ -140,6 +141,22 @@ impl Gpu {
 
             _ => unreachable!("only groups and clips are drawn on their own canvas"),
         };
+
+        if clipped_to.is_none()
+            && !needs_own_canvas(&commands)
+            && let Some(region) =
+                Region::clipped_group(&commands, clips, canvas.width(), canvas.height())
+        {
+            let [width, height] = region.size;
+            if width != 0 && height != 0 {
+                region.localize(&mut commands, &mut clips);
+                let own = self.take_canvas(width, height);
+                self.run_clipped(commands, &own, clips);
+                self.lay_at(&own, canvas, opacity, false, region.origin);
+                self.give_back(own);
+            }
+            return;
+        }
 
         let own = self.take_canvas(canvas.width(), canvas.height());
 

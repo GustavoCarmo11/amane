@@ -76,6 +76,18 @@ impl Pass {
         target: &TextureView,
         settings: [f32; 4],
     ) {
+        self.run_region(device, encoder, source, target, settings, None);
+    }
+
+    pub fn run_region(
+        &self,
+        device: &Device,
+        encoder: &mut CommandEncoder,
+        source: &TextureView,
+        target: &TextureView,
+        settings: [f32; 4],
+        region: Option<[u32; 4]>,
+    ) {
         let settings: Vec<u8> = settings
             .iter()
             .flat_map(|value| value.to_ne_bytes())
@@ -121,6 +133,10 @@ impl Pass {
         pass.set_pipeline(&self.pipeline);
 
         pass.set_bind_group(0, &inputs, &[]);
+
+        if let Some([x, y, width, height]) = region {
+            pass.set_scissor_rect(x, y, width, height);
+        }
 
         // three corners make one triangle that covers the whole target
         pass.draw(0..3, 0..1);

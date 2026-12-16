@@ -6,7 +6,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, mpsc};
 use std::thread;
 
 use png::{ColorType, Decoder, Transformations};
@@ -59,8 +59,66 @@ struct Decoded;
 type Key = (PathBuf, Option<(u32, u32)>, u32);
 
 // every image asked for: none while it is still decoding, or when it could not be read
-static LOADED: LazyLock<Mutex<HashMap<Key, Option<Arc<Bitmap>>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static LOADED: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::default()));
+const THUMBNAIL_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<Key, Entry>,
+    access: u64,
+    thumbnail_bytes: usize,
+}
+
+struct Entry {
+    bitmap: Option<Arc<Bitmap>>,
+    used: u64,
+}
+
+impl Cache {
+    fn trim(&mut self, budget: usize, just_loaded: Option<&Key>) {
+        while self.thumbnail_bytes > budget {
+            let oldest = self
+                .entries
+                .iter()
+                .filter(|(key, entry)| {
+                    key.1.is_some()
+                        && Some(*key) != just_loaded
+                        && entry
+                            .bitmap
+                            .as_ref()
+                            .is_some_and(|image| Arc::strong_count(image) == 1)
+                })
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone());
+            let Some(oldest) = oldest else { break };
+            if let Some(bitmap) = self.entries.remove(&oldest).and_then(|entry| entry.bitmap) {
+                self.thumbnail_bytes -= bitmap.pixels.len();
+            }
+        }
+    }
+}
+
+fn thumbnail_jobs() -> &'static mpsc::SyncSender<Key> {
+    static JOBS: LazyLock<mpsc::SyncSender<Key>> = LazyLock::new(|| {
+        let (sender, receiver) = mpsc::sync_channel(12);
+        let receiver = Arc::new(Mutex::new(receiver));
+        for _ in 0..2 {
+            let receiver = receiver.clone();
+            thread::spawn(move || {
+                loop {
+                    let job = receiver
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv();
+                    let Ok(key) = job else { break };
+                    decode(key);
+                }
+            });
+        }
+        sender
+    });
+    &JOBS
+}
 
 /*
  * decoding a large image takes long enough to drop frames, so it happens
@@ -72,19 +130,29 @@ pub fn load(path: &Path, cover: Option<(u32, u32)>, blur: u32) -> Option<Arc<Bit
 
     let key = (path.to_path_buf(), cover, blur);
 
-    if let Some(image) = loaded.get(&key) {
-        if image.is_none() {
+    loaded.access += 1;
+    let used = loaded.access;
+    if let Some(entry) = loaded.entries.get_mut(&key) {
+        entry.used = used;
+        if entry.bitmap.is_none() {
             changes::note_read(TypeId::of::<Decoded>());
         }
 
-        return image.clone();
+        return entry.bitmap.clone();
     }
 
-    loaded.insert(key.clone(), None);
-
-    thread::spawn(move || decode(key));
-
     changes::note_read(TypeId::of::<Decoded>());
+    if cover.is_some() {
+        // A completed job wakes windows waiting for thumbnails, including a
+        // request that had to wait for space in the queue.
+        if thumbnail_jobs().try_send(key.clone()).is_err() {
+            return None;
+        }
+    } else {
+        let path = key.clone();
+        thread::spawn(move || decode(path));
+    }
+    loaded.entries.insert(key, Entry { bitmap: None, used });
 
     None
 }
@@ -93,39 +161,61 @@ fn decode(key: Key) {
     let (path, cover, blur) = &key;
 
     // a broken file stays empty instead of taking the shell down
-    let Some(image) = read(path) else {
-        return;
-    };
-
-    // only the small copy is kept, the full size one is dropped here
-    let image = match cover {
-        Some((width, height)) => shrink::to_cover(image, *width, *height),
-        None => image,
-    };
-
-    // blurred after shrinking, where there are far fewer pixels to average
-    let image = soften::soften(image, *blur);
-
-    LOADED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key, Some(Arc::new(image)));
+    let bitmap = read(path).map(|image| {
+        // Keep and blur only the reduced copy.
+        let image = match cover {
+            Some((width, height)) => shrink::to_cover(image, *width, *height),
+            None => image,
+        };
+        Arc::new(soften::soften(image, *blur))
+    });
+    {
+        let mut cache = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+        let bytes = bitmap.as_ref().map_or(0, |image| image.pixels.len());
+        if let Some(entry) = cache.entries.get_mut(&key) {
+            entry.bitmap = bitmap;
+            if cover.is_some() {
+                cache.thumbnail_bytes += bytes;
+            }
+        }
+        cache.trim(THUMBNAIL_BYTES, Some(&key));
+    }
 
     changes::mark(TypeId::of::<Decoded>());
 }
 
 /*
- * frees a full size image no window shows anymore; small copies stay,
- * they cost little and decoding them again is slow
+ * Frees a full-size image no window shows anymore. Reuse small copies
+ * while there is room in the thumbnail cache.
  */
-pub fn forget(image: &Arc<Bitmap>) {
-    let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
-
-    loaded.retain(|(_, cover, _), kept| {
-        let same = kept.as_ref().is_some_and(|kept| Arc::ptr_eq(kept, image));
-
-        cover.is_some() || !same
+pub fn forget(image: Arc<Bitmap>) {
+    let mut cache = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.entries.retain(|(_, cover, _), entry| {
+        cover.is_some()
+            || !entry
+                .bitmap
+                .as_ref()
+                .is_some_and(|kept| Arc::ptr_eq(kept, &image))
     });
+    drop(image);
+    cache.trim(THUMBNAIL_BYTES, None);
+}
+
+pub(crate) fn from_rgb(width: u32, height: u32, pixels: &[u8]) -> Option<Bitmap> {
+    if width == 0
+        || height == 0
+        || (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(3)?
+            != pixels.len()
+    {
+        return None;
+    }
+    Some(Bitmap {
+        width,
+        height,
+        pixels: Arc::new(expand(pixels, ColorType::Rgb)),
+    })
 }
 
 // none for a file that can't be read or decoded, like one still being written
@@ -226,4 +316,43 @@ fn decode_jpeg(bytes: &[u8]) -> Option<Bitmap> {
     };
 
     Some(bitmap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thumbnail_budget_evicts_old_unused_images_first() {
+        let mut cache = Cache::default();
+        let key = |name: &str| (PathBuf::from(name), Some((1, 1)), 0);
+        let visible = Arc::new(Bitmap::empty());
+        for (name, used, bitmap) in [
+            ("visible", 0, visible.clone()),
+            ("old", 1, Arc::new(Bitmap::empty())),
+            ("recent", 2, Arc::new(Bitmap::empty())),
+        ] {
+            cache.thumbnail_bytes += bitmap.pixels.len();
+            cache.entries.insert(
+                key(name),
+                Entry {
+                    bitmap: Some(bitmap),
+                    used,
+                },
+            );
+        }
+
+        cache.trim(8, None);
+        assert_eq!(cache.thumbnail_bytes, 8);
+        assert!(cache.entries.contains_key(&key("visible")));
+        assert!(cache.entries.contains_key(&key("recent")));
+        assert!(!cache.entries.contains_key(&key("old")));
+    }
+
+    #[test]
+    fn rgb_buffers_expand_to_opaque_rgba_after_size_validation() {
+        let bitmap = from_rgb(2, 1, &[4, 5, 6, 7, 8, 9]).unwrap();
+        assert_eq!(bitmap.pixels.as_slice(), &[4, 5, 6, 255, 7, 8, 9, 255]);
+        assert!(from_rgb(2, 1, &[4, 5, 6]).is_none());
+    }
 }

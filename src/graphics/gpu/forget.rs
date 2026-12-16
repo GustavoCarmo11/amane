@@ -37,7 +37,7 @@ impl Gpu {
 
             // held only here and by the loader, so no other window shows it either
             if Arc::strong_count(&image) == 2 {
-                image::forget(&image);
+                image::forget(image);
             }
         }
 
