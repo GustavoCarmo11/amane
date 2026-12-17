@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::graphics::{Area, Renderer};
 use crate::input::{Target, focus};
-use crate::{Color, Size, Text};
+use crate::{Color, Key, Size, Text};
 
 use super::Widget;
 
@@ -16,6 +16,7 @@ use field::Field;
 
 // shared, so the key handler kept after a redraw still reaches it
 pub type TextHandler = Rc<dyn Fn(String)>;
+pub type OnKeyHandler = Rc<dyn Fn(Key) -> bool>;
 
 const CURSOR_WIDTH: f32 = 1.5;
 
@@ -37,6 +38,7 @@ pub struct TextInput {
 
     on_change: Option<TextHandler>,
     on_submit: Option<TextHandler>,
+    on_key: Option<OnKeyHandler>,
 }
 
 impl TextInput {
@@ -52,6 +54,7 @@ impl TextInput {
             focused: false,
             on_change: None,
             on_submit: None,
+            on_key: None,
         }
     }
 
@@ -99,6 +102,16 @@ impl TextInput {
         self
     }
 
+    /// Clears keyboard focus when this input currently owns it.
+    ///
+    /// This is useful for transient panels whose input must not keep
+    /// consuming keyboard events after the panel closes.
+    pub fn clear_focus(id: &'static str) {
+        if focus::has(id) {
+            focus::clear();
+        }
+    }
+
     // replaces what the input holds, with the cursor at the end
     pub fn set_text(id: &'static str, text: &str) {
         let field = Field {
@@ -121,6 +134,13 @@ impl TextInput {
     pub fn on_submit(mut self, handler: impl Fn(String) + 'static) -> Self {
         self.on_submit = Some(Rc::new(handler));
 
+        self
+    }
+
+    /// Handles selected keys before the text field's normal editing logic.
+    /// Return true when the custom handler consumed the key.
+    pub fn on_key(mut self, handler: impl Fn(Key) -> bool + 'static) -> Self {
+        self.on_key = Some(Rc::new(handler));
         self
     }
 

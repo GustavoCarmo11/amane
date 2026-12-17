@@ -140,6 +140,7 @@ path = '{main}'
 
 [dependencies]
 amane = {{ path = '{library}' }}
+serde_json = \"1.0.154\"
 
 [profile.dev]
 debug = \"line-tables-only\"

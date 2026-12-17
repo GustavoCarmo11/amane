@@ -39,6 +39,17 @@ impl ScrollArea {
         self
     }
 
+    /// Current vertical offset for a named scroll area.
+    pub fn offset(id: &'static str) -> f32 {
+        offsets::get(id)
+    }
+
+    /// Sets a named scroll area's vertical offset and schedules a redraw.
+    pub fn set_offset(id: &'static str, offset: f32) {
+        offsets::set(id, offset.max(0.0));
+        crate::request_frame();
+    }
+
     // how far the child can move up before its bottom edge meets the area's
     fn farthest(&self, area: Area) -> f32 {
         let content = self.child.height().resolve(area.height);

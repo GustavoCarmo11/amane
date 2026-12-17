@@ -16,6 +16,7 @@ impl Field {
             Key::Character(letter) => self.insert(letter),
             Key::Space => self.insert(' '),
             Key::Backspace => self.erase(),
+            Key::ControlBackspace => self.erase_word(),
             Key::Left => self.move_to(self.cursor.saturating_sub(1)),
             Key::Right => self.move_to(self.cursor + 1),
             Key::Home => self.move_to(0),
@@ -48,6 +49,35 @@ impl Field {
         let at = self.byte_index();
 
         self.text.remove(at);
+
+        true
+    }
+
+    // Ctrl+Backspace removes whitespace immediately before the cursor and
+    // then the preceding word, using character positions without slicing UTF-8.
+    fn erase_word(&mut self) -> bool {
+        if self.cursor == 0 {
+            return false;
+        }
+
+        let characters: Vec<char> = self.text.chars().collect();
+        let mut start = self.cursor.min(characters.len());
+
+        while start > 0 && characters[start - 1].is_whitespace() {
+            start -= 1;
+        }
+        while start > 0 && !characters[start - 1].is_whitespace() {
+            start -= 1;
+        }
+
+        let byte_start = self
+            .text
+            .char_indices()
+            .nth(start)
+            .map_or(self.text.len(), |(i, _)| i);
+        let byte_end = self.byte_index();
+        self.text.replace_range(byte_start..byte_end, "");
+        self.cursor = start;
 
         true
     }
@@ -101,5 +131,29 @@ mod tests {
 
         assert_eq!(field.text, "hllo ");
         assert_eq!(field.cursor, 5);
+    }
+
+    #[test]
+    fn control_backspace_erases_the_previous_word() {
+        let mut field = Field::default();
+        for character in "hello world".chars() {
+            field.apply(Key::Character(character));
+        }
+
+        assert!(field.apply(Key::ControlBackspace));
+        assert_eq!(field.text, "hello ");
+        assert_eq!(field.cursor, 6);
+    }
+
+    #[test]
+    fn control_backspace_handles_unicode() {
+        let mut field = Field::default();
+        for character in "olá mundo".chars() {
+            field.apply(Key::Character(character));
+        }
+
+        assert!(field.apply(Key::ControlBackspace));
+        assert_eq!(field.text, "olá ");
+        assert_eq!(field.cursor, 4);
     }
 }
