@@ -33,7 +33,15 @@ impl Service for Apps {
     // scanned outside the lock, so a view reading the list never waits on the disk
     fn listen() {
         loop {
-            let list = scan();
+            // Publish the first scan in small batches so the Launcher can show
+            // usable results before every desktop file and icon is resolved.
+            let publish_partial = Self::read().list.is_empty();
+            let list = scan(|partial| {
+                if publish_partial {
+                    let mut apps = Self::write();
+                    apps.list = partial;
+                }
+            });
 
             let mut apps = Self::write();
 
@@ -57,7 +65,7 @@ impl Apps {
     }
 }
 
-fn scan() -> Vec<DesktopApp> {
+fn scan(mut publish_partial: impl FnMut(Vec<DesktopApp>)) -> Vec<DesktopApp> {
     let icon_folders = icons::read_icon_folders();
 
     // a file in an earlier dir overrides one with the same id in a later dir
@@ -82,6 +90,11 @@ fn scan() -> Vec<DesktopApp> {
             };
 
             apps.push(app);
+            if apps.len() % 12 == 0 {
+                let mut partial = apps.clone();
+                partial.sort_by_key(|app| app.name().to_lowercase());
+                publish_partial(partial);
+            }
         }
     }
 

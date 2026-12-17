@@ -5,16 +5,13 @@ use std::process::{Command, Stdio};
 
 use super::data_dirs;
 
+const ICON_EXTENSIONS: [&str; 3] = ["svg", "png", "xpm"];
+
 pub fn read_icon_folders() -> Vec<Vec<PathBuf>> {
-    let mut icon_folders = Vec::new();
+    let data_dirs = data_dirs::find();
+    let roots: Vec<PathBuf> = data_dirs.iter().map(|dir| dir.join("icons")).collect();
 
-    let mut roots = Vec::new();
-
-    for dir in data_dirs::find() {
-        roots.push(dir.join("icons"));
-    }
-
-    // the user's theme first, hicolor is where programs put icons of their own
+    // Prioridade: QS_ICON_THEME, GSettings/dconf e GTK.
     let mut themes = match user_theme() {
         Some(theme) => inherited(&theme, &roots),
         None => Vec::new(),
@@ -24,30 +21,37 @@ pub fn read_icon_folders() -> Vec<Vec<PathBuf>> {
         themes.push(String::from("hicolor"));
     }
 
-    for theme in &themes {
-        icon_folders.extend(theme_icon_folders(theme, &roots));
+    let mut icon_folders = Vec::new();
+
+    // 1. Ícones originais fornecidos pelos aplicativos.
+    icon_folders.extend(theme_icon_folders("hicolor", &roots));
+
+    // 2. Ícones tradicionais fora de temas.
+    for dir in &data_dirs {
+        let pixmaps = dir.join("pixmaps");
+
+        if pixmaps.is_dir() {
+            icon_folders.push(vec![pixmaps]);
+        }
     }
 
-    // loose icons that belong to no theme
-    for dir in data_dirs::find() {
-        icon_folders.push(vec![dir.join("pixmaps")]);
+    // 3. Tema selecionado e temas herdados como fallback.
+    for theme in themes.iter().filter(|theme| theme.as_str() != "hicolor") {
+        icon_folders.extend(theme_icon_folders(theme, &roots));
     }
 
     icon_folders
 }
 
 /*
- * the theme and every theme it inherits from, nearest first; a theme lists
- * them in its index.theme, like "Inherits=Papirus-Dark,hicolor"
+ * Percorre o tema e os temas herdados, começando pelo mais próximo.
  */
 fn inherited(theme: &str, roots: &[PathBuf]) -> Vec<String> {
     let mut themes = vec![String::from(theme)];
-
     let mut next = 0;
 
     while next < themes.len() {
         let current = themes[next].clone();
-
         next += 1;
 
         for parent in parents(&current, roots) {
@@ -60,24 +64,38 @@ fn inherited(theme: &str, roots: &[PathBuf]) -> Vec<String> {
     themes
 }
 
-// the themes one theme names in its Inherits line, from the first folder that has it
 fn parents(theme: &str, roots: &[PathBuf]) -> Vec<String> {
     for root in roots {
         let Ok(index) = fs::read_to_string(root.join(theme).join("index.theme")) else {
             continue;
         };
 
+        let mut in_icon_theme = false;
+
         for line in index.lines() {
-            let Some(list) = line.strip_prefix("Inherits=") else {
+            let line = line.trim();
+
+            if line.starts_with('[') {
+                in_icon_theme = line == "[Icon Theme]";
+                continue;
+            }
+
+            if !in_icon_theme {
+                continue;
+            }
+
+            let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
 
-            return list
-                .split(',')
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(String::from)
-                .collect();
+            if key.trim() == "Inherits" {
+                return value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(String::from)
+                    .collect();
+            }
         }
 
         return Vec::new();
@@ -86,12 +104,12 @@ fn parents(theme: &str, roots: &[PathBuf]) -> Vec<String> {
     Vec::new()
 }
 
-/*
- * an svg stays sharp at any size, so it beats every png; among svgs the
- * scalable or bigger drawing wins, since the small ones are simplified
- */
+// SVG permanece nítido em qualquer tamanho.
 fn score(path: &Path) -> u32 {
-    let is_svg = path.extension().is_some_and(|extension| extension == "svg");
+    let is_svg = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
 
     if !is_svg {
         return 1 + size(path);
@@ -105,7 +123,7 @@ fn score(path: &Path) -> u32 {
     10_000 + size
 }
 
-// the size is the folder name in themes, like icons/hicolor/48x48/apps
+// Extrai o tamanho do diretório, como 48x48/apps.
 fn size(path: &Path) -> u32 {
     for part in path.components() {
         let Some(part) = part.as_os_str().to_str() else {
@@ -124,29 +142,34 @@ fn size(path: &Path) -> u32 {
     0
 }
 
-// the theme gtk is set to, which most desktops share
 fn user_theme() -> Option<String> {
-    let config = match env::var("XDG_CONFIG_HOME") {
-        Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(env::var("HOME").ok()?).join(".config"),
-    };
-
-    let settings = fs::read_to_string(config.join("gtk-3.0/settings.ini")).unwrap_or_default();
-
-    for line in settings.lines() {
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-
-        if key.trim() == "gtk-icon-theme-name" {
-            return Some(value.trim().to_string());
-        }
-    }
-
-    dconf_theme()
+    explicit_quickshell_theme()
+        .or_else(gtk3_theme)
+        .or_else(gsettings_theme)
+        .or_else(dconf_theme)
 }
 
-// where gnome and gtk 4 keep it when gtk 3's file doesn't say, like "'Papirus-Dark'"
+fn explicit_quickshell_theme() -> Option<String> {
+    env::var("QS_ICON_THEME")
+        .ok()
+        .map(|theme| theme.trim().to_string())
+        .filter(|theme| !theme.is_empty())
+}
+
+fn gsettings_theme() -> Option<String> {
+    let output = Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    parse_quoted_theme(&String::from_utf8(output.stdout).ok()?)
+}
+
 fn dconf_theme() -> Option<String> {
     let output = Command::new("dconf")
         .args(["read", "/org/gnome/desktop/interface/icon-theme"])
@@ -154,38 +177,92 @@ fn dconf_theme() -> Option<String> {
         .output()
         .ok()?;
 
-    let text = String::from_utf8(output.stdout).ok()?;
-
-    let theme = text.trim().trim_matches('\'');
-
-    if theme.is_empty() {
+    if !output.status.success() {
         return None;
     }
 
-    Some(String::from(theme))
+    parse_quoted_theme(&String::from_utf8(output.stdout).ok()?)
 }
 
-fn parse_icon_folder_names(index_theme: &str) -> Vec<&str> {
-    let mut icon_folder_names = Vec::new();
+fn parse_quoted_theme(value: &str) -> Option<String> {
+    let theme = value
+        .trim()
+        .trim_matches(|character| character == '\'' || character == '"')
+        .trim();
 
-    for line in index_theme.lines() {
+    (!theme.is_empty()).then(|| theme.to_string())
+}
+
+fn gtk3_theme() -> Option<String> {
+    let config = match env::var("XDG_CONFIG_HOME") {
+        Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => PathBuf::from(env::var("HOME").ok()?).join(".config"),
+    };
+
+    let settings = fs::read_to_string(config.join("gtk-3.0/settings.ini")).ok()?;
+
+    let mut in_settings = false;
+
+    for line in settings.lines() {
+        let line = line.trim();
+
+        if line.starts_with('[') {
+            in_settings = line == "[Settings]";
+            continue;
+        }
+
+        if !in_settings {
+            continue;
+        }
+
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
 
-        if !matches!(key, "Directories" | "ScaledDirectories") {
+        if key.trim() == "gtk-icon-theme-name" {
+            let theme = value.trim();
+
+            if !theme.is_empty() {
+                return Some(theme.to_string());
+            }
+        }
+    }
+
+    None
+}
+
+fn parse_icon_folder_names(index_theme: &str) -> Vec<&str> {
+    let mut icon_folder_names = Vec::new();
+    let mut in_icon_theme = false;
+
+    for line in index_theme.lines() {
+        let line = line.trim();
+
+        if line.starts_with('[') {
+            in_icon_theme = line == "[Icon Theme]";
             continue;
         }
 
-        for icon_folder_name in value.split(',') {
-            let icon_folder_name = icon_folder_name.trim();
+        if !in_icon_theme {
+            continue;
+        }
 
-            // a comma at the end of the line leaves an empty piece
-            if icon_folder_name.is_empty() {
-                continue;
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+
+        if !matches!(key.trim(), "Directories" | "ScaledDirectories") {
+            continue;
+        }
+
+        for name in value
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            if !icon_folder_names.contains(&name) {
+                icon_folder_names.push(name);
             }
-
-            icon_folder_names.push(icon_folder_name);
         }
     }
 
@@ -216,16 +293,18 @@ fn theme_icon_folders(theme: &str, roots: &[PathBuf]) -> Vec<Vec<PathBuf>> {
 }
 
 fn look_up_icon_file_in_folder(icon_name: &str, icon_folder: &Path) -> Option<PathBuf> {
+    // Alguns arquivos .desktop incluem a extensão.
+    // A desktop icon ID can contain dots without a file extension.
     if Path::new(icon_name)
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension, "svg" | "png"))
+        .is_some_and(|extension| ICON_EXTENSIONS.contains(&extension))
     {
         let icon_file = icon_folder.join(icon_name);
         return icon_file.is_file().then_some(icon_file);
     }
 
-    for extension in ["svg", "png"] {
+    for extension in ICON_EXTENSIONS {
         let icon_file = icon_folder.join(format!("{icon_name}.{extension}"));
 
         if icon_file.is_file() {
@@ -236,7 +315,6 @@ fn look_up_icon_file_in_folder(icon_name: &str, icon_folder: &Path) -> Option<Pa
     None
 }
 
-// a theme keeps the same icon in many sizes, so every folder is checked for the sharpest one
 fn look_up_icon_file_in_theme(icon_name: &str, theme_icon_folders: &[PathBuf]) -> Option<PathBuf> {
     let mut best_icon_file: Option<PathBuf> = None;
 
@@ -258,14 +336,31 @@ fn look_up_icon_file_in_theme(icon_name: &str, theme_icon_folders: &[PathBuf]) -
     best_icon_file
 }
 
-// the user's theme first, so a later theme only fills in icons it lacks
+/*
+ * O campo Icon= do .desktop pode conter:
+ *
+ * 1. Um caminho absoluto para uma imagem.
+ * 2. Um nome simbólico que precisa ser resolvido no tema.
+ */
 pub fn look_up_icon_file(icon_name: &str, icon_folders: &[Vec<PathBuf>]) -> Option<PathBuf> {
-    for theme_icon_folders in icon_folders {
-        let Some(icon_file) = look_up_icon_file_in_theme(icon_name, theme_icon_folders) else {
-            continue;
-        };
+    let icon_name = icon_name.trim();
 
-        return Some(icon_file);
+    if icon_name.is_empty() {
+        return None;
+    }
+
+    // Primeiro, tenta o caminho absoluto declarado no .desktop.
+    let direct_path = Path::new(icon_name);
+
+    if direct_path.is_absolute() {
+        return direct_path.is_file().then(|| direct_path.to_path_buf());
+    }
+
+    // Depois, procura nas pastas na ordem de prioridade.
+    for theme_icon_folders in icon_folders {
+        if let Some(icon_file) = look_up_icon_file_in_theme(icon_name, theme_icon_folders) {
+            return Some(icon_file);
+        }
     }
 
     None

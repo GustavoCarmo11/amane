@@ -36,7 +36,9 @@ pub fn read(path: &Path, icon_folders: &[Vec<PathBuf>]) -> Option<DesktopApp> {
 
     let icon = fields.get("Icon").map(|icon| icon.to_string());
 
-    let icon_path = icon.as_deref().and_then(|icon| find_icon(icon, icon_folders));
+    let icon_path = icon
+        .as_deref()
+        .and_then(|icon| find_icon(icon, icon_folders));
 
     let description = fields
         .get("Comment")
@@ -90,7 +92,13 @@ fn find_icon(icon: &str, icon_folders: &[Vec<PathBuf>]) -> Option<PathBuf> {
     let path = Path::new(icon);
 
     if path.is_absolute() {
-        return Some(path.to_path_buf());
+        if path.is_file() {
+            return Some(path.to_path_buf());
+        }
+
+        let name = path.file_stem()?.to_str()?;
+
+        return icons::look_up_icon_file(name, icon_folders);
     }
 
     icons::look_up_icon_file(icon, icon_folders)
