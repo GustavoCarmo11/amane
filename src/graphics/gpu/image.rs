@@ -62,14 +62,14 @@ impl Gpu {
             return;
         }
 
-        for image in self.images.values().flatten() {
-            self.vello.borrow_mut().mark_override_image_dirty(image);
-        }
-
-        for glyph in self.glyphs.values().flatten() {
-            self.vello
-                .borrow_mut()
-                .mark_override_image_dirty(glyph.image());
+        {
+            let mut vello = self.vello();
+            for image in self.images.values().flatten() {
+                vello.mark_override_image_dirty(image);
+            }
+            for glyph in self.glyphs.values().flatten() {
+                vello.mark_override_image_dirty(glyph.image());
+            }
         }
 
         self.atlas_seen = self.atlas_drops.get();
