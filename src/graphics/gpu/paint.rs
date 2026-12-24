@@ -181,14 +181,13 @@ impl Gpu {
                 radius,
                 transform,
                 color,
-            } => {
-                let scale = transform.even_scale().unwrap_or(1.0);
-
-                let area = device_area(area, transform);
-
-                self.quads
-                    .rectangle(area, radius.map(|corner| corner * scale), color, clips);
-            }
+            } => self.quads.rectangle(
+                device_area(area, transform),
+                radius.map(|corner| corner * transform.sy),
+                transform.sy / transform.sx,
+                color,
+                clips,
+            ),
 
             Command::Border {
                 area,
@@ -216,16 +215,9 @@ impl Gpu {
                 size,
                 color,
                 transform,
-            } => self.quads.letter(
-                &self.queue,
-                font,
-                id,
-                size,
-                color,
-                transform.tx,
-                transform.ty,
-                clips,
-            ),
+            } => self
+                .quads
+                .letter(&self.queue, font, id, size, color, transform, clips),
 
             Command::Image {
                 image,
@@ -361,40 +353,30 @@ fn route(command: &Command) -> Route {
             None => Route::Vello,
         },
 
-        Command::Rectangle { transform, .. } | Command::Border { transform, .. } => {
-            if transform.even_scale().is_some() {
-                Route::Quads
-            } else {
-                Route::Vello
-            }
-        }
+        // Keep a wobbling panel in one batch. Scale the cached glyph's
+        // bearings and extent along both axes, just like its baseline.
+        Command::Glyph { transform, .. } if straight(*transform) => Route::Quads,
 
-        Command::Glyph { transform, .. } => {
-            if transform
-                .even_scale()
-                .is_some_and(|scale| (scale - 1.0).abs() < 0.0001)
-            {
-                Route::Quads
-            } else {
-                Route::Vello
-            }
+        Command::Rectangle { transform, .. }
+            if straight(*transform) && (0.85..=1.18).contains(&(transform.sy / transform.sx)) =>
+        {
+            Route::Quads
         }
-
+        Command::Border { transform, .. } if transform.even_scale().is_some() => Route::Quads,
         Command::Image {
             transform,
             clip_transform,
-            sampling_scale,
+            radius,
+            area,
+            sampling_scale: None,
             ..
-        } => {
-            if sampling_scale.is_none()
-                && straight(*transform)
-                && clip_transform.even_scale().is_some()
-            {
-                Route::Quads
-            } else {
-                Route::Vello
-            }
+        } if straight(*transform) && device_clip(*area, *radius, *clip_transform).is_some() => {
+            Route::Quads
         }
+        Command::Rectangle { .. }
+        | Command::Border { .. }
+        | Command::Glyph { .. }
+        | Command::Image { .. } => Route::Vello,
 
         Command::Fill { .. }
         | Command::Gradient { .. }
@@ -433,7 +415,13 @@ fn device_area(area: Area, transform: Transform) -> Area {
 }
 
 fn device_clip(area: Area, radius: Corners, transform: Transform) -> Option<Clip> {
-    let scale = transform.even_scale()?;
+    // A rectangular viewport remains rectangular under independent axis scales.
+    // Stretched rounded clips still need Vello to retain elliptical corners.
+    let scale = if radius == Corners::default() && straight(transform) {
+        1.0
+    } else {
+        transform.even_scale()?
+    };
 
     Some(Clip {
         area: device_area(area, transform),
@@ -455,6 +443,42 @@ fn device_mask(area: Area, radius: Corners, transform: Transform) -> Option<Clip
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_aligned_panel_keeps_its_text_images_and_viewport_in_one_quad_batch() {
+        use crate::graphics::{Color, Renderer, Weight, font, image::Bitmap};
+        use std::sync::Arc;
+
+        let area = Area::new(8.0, 12.0, 240.0, 48.0);
+        let font = font::load_weighted(None, Weight::Regular);
+        for stretch in [1.0, 1.0002, 1.05, 0.95] {
+            let mut renderer = Renderer::new(1.5);
+            renderer.transformed(Transform::from_scale(stretch, 1.0 / stretch), |renderer| {
+                let mut row = renderer.group();
+                row.rectangle(area, Color::BLUE, Corners::from(16.0));
+                row.text("Aa", font, 16.0, Color::WHITE, area);
+                row.image(
+                    area,
+                    Corners::default(),
+                    Arc::new(Bitmap::empty()),
+                    area,
+                    false,
+                );
+                renderer.clip(row, area, Corners::default());
+            });
+            let commands = renderer.finish();
+            assert!(matches!(route(&commands[0]), Route::QuadClip(_)));
+            let Command::Clip { commands, .. } = &commands[0] else {
+                unreachable!()
+            };
+            assert_eq!(commands.len(), 4);
+            assert!(
+                commands
+                    .iter()
+                    .all(|command| matches!(route(command), Route::Quads))
+            );
+        }
+    }
 
     #[test]
     fn stable_images_keep_the_same_rendering_path_and_sampling_scale_during_stretch() {

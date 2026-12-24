@@ -4,7 +4,7 @@ use swash::FontRef;
 
 use crate::graphics::gpu::picture;
 use crate::graphics::image::Bitmap;
-use crate::graphics::{Area, Color, Corners};
+use crate::graphics::{Area, Color, Corners, Transform};
 
 use super::clip::NO_CLIP;
 use super::pipeline::picture_group;
@@ -12,10 +12,17 @@ use super::{Clip, Clips, LETTER, PICTURE, QUAD_SIZE, Quads, Run, SHAPE};
 
 impl Quads {
     // area and radius in canvas pixels
-    pub fn rectangle(&mut self, area: Area, radius: Corners, color: Color, clips: Clips) {
+    pub fn rectangle(
+        &mut self,
+        area: Area,
+        radius: Corners,
+        aspect: f32,
+        color: Color,
+        clips: Clips,
+    ) {
         self.push(
             area,
-            (radius, 0.0),
+            (radius, 0.0, aspect),
             rgba(color),
             clips,
             SHAPE,
@@ -27,7 +34,7 @@ impl Quads {
     pub(super) fn mask(&mut self, shape: Clip, strength: f32) {
         self.push(
             shape.area,
-            (shape.radius, 0.0),
+            (shape.radius, 0.0, 1.0),
             [1.0, 1.0, 1.0, strength],
             Clips::default(),
             SHAPE,
@@ -46,7 +53,7 @@ impl Quads {
     ) {
         self.push(
             area,
-            (radius, thickness),
+            (radius, thickness, 1.0),
             rgba(color),
             clips,
             SHAPE,
@@ -55,7 +62,7 @@ impl Quads {
         );
     }
 
-    // x and y are the letter's baseline in device pixels
+    // The baseline already includes translation. Stretch the bitmap around it.
     #[allow(clippy::too_many_arguments)]
     pub fn letter(
         &mut self,
@@ -64,8 +71,7 @@ impl Quads {
         id: u16,
         size: f32,
         color: Color,
-        x: f32,
-        y: f32,
+        transform: Transform,
         clips: Clips,
     ) {
         let Some(letter) = self.atlas.letter(queue, font, id, size) else {
@@ -73,10 +79,10 @@ impl Quads {
         };
 
         let area = Area::new(
-            x + letter.left,
-            y + letter.top,
-            letter.width as f32,
-            letter.height as f32,
+            transform.tx + letter.left * transform.sx,
+            transform.ty + letter.top * transform.sy,
+            letter.width as f32 * transform.sx,
+            letter.height as f32 * transform.sy,
         );
 
         let texels = [
@@ -88,7 +94,7 @@ impl Quads {
 
         self.push(
             area,
-            (Corners::default(), 0.0),
+            (Corners::default(), 0.0, 1.0),
             rgba(color),
             clips,
             LETTER,
@@ -124,7 +130,7 @@ impl Quads {
 
         self.push(
             area,
-            (Corners::default(), 0.0),
+            (Corners::default(), 0.0, 1.0),
             [1.0; 4],
             clips,
             PICTURE,
@@ -137,7 +143,7 @@ impl Quads {
     fn push(
         &mut self,
         area: Area,
-        (radius, thickness): (Corners, f32),
+        (radius, thickness, aspect): (Corners, f32, f32),
         color: [f32; 4],
         clips: Clips,
         kind: f32,
@@ -158,7 +164,7 @@ impl Quads {
             outer.area.height,
         ];
         let color_row = color;
-        let shape_row = [thickness, 0.0, 0.0, kind];
+        let shape_row = [thickness, aspect, 0.0, kind];
         let source_row = source;
         let inner_clip_row = [
             inner.area.x,

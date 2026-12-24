@@ -140,7 +140,7 @@ mod tests {
 
     use crate::graphics::gpu::pass::Pass;
     use crate::graphics::gpu::wait::wait;
-    use crate::graphics::{Area, Color, Corners, Weight, font};
+    use crate::graphics::{Area, Color, Corners, Transform, Weight, font};
 
     use super::super::Clips;
     use super::*;
@@ -167,6 +167,7 @@ mod tests {
         quads.rectangle(
             Area::new(0.0, 0.0, 16.0, 16.0),
             Corners::default(),
+            1.0,
             Color::BLUE,
             Clips::default(),
         );
@@ -194,6 +195,7 @@ mod tests {
         quads.rectangle(
             Area::new(0.0, 12.0, 16.0, 4.0),
             Corners::default(),
+            1.0,
             Color::RED,
             Clips::default(),
         );
@@ -248,8 +250,7 @@ mod tests {
             glyph.id,
             size,
             Color::WHITE,
-            4.75 - letter.left,
-            4.75 - letter.top,
+            Transform::from_translate(4.75 - letter.left, 4.75 - letter.top),
             Clips::default(),
         );
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -278,6 +279,7 @@ mod tests {
         quads.rectangle(
             Area::new(0.0, 0.0, 2.0, 2.0),
             Corners::default(),
+            1.0,
             Color::BLUE,
             Clips::default(),
         );

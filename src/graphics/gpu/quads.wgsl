@@ -23,7 +23,7 @@ struct Quad {
 
     // 0 fills the shape
     border_thickness: f32,
-    unused_1: f32,
+    shape_aspect: f32,
     unused_2: f32,
     kind: f32,
 
@@ -190,10 +190,13 @@ fn fragment(pixel: Pixel) -> @location(0) vec4<f32> {
         let atlas_uv = texel / vec2<f32>(textureDimensions(atlas));
         covered = textureSampleLevel(atlas, picture_sampler, atlas_uv, 0.0).r;
     } else {
+        // Evaluate rounded fills in the same units along both axes, so
+        // stretching a panel also stretches the corners of its controls.
+        let aspect = vec2<f32>(quad.shape_aspect, 1.0);
         let distance = distance_to_rounded_rectangle(
-            pixel.canvas_point,
-            quad.position,
-            quad.size,
+            (pixel.canvas_point - quad.position) * aspect,
+            vec2<f32>(0.0),
+            quad.size * aspect,
             quad.radius,
         );
 
