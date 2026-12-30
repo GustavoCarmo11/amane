@@ -12,12 +12,13 @@ pub fn collect_targets(text_input: &TextInput, area: Area, targets: &mut Vec<Tar
 
     // the handler holds this redraw's on_change and on_submit, so a focused input takes the new one
     let captures_arrows = text_input.on_key.is_some();
+    let repeat_vertical_arrows = text_input.repeat_vertical_arrows;
     if focus::has(id) || text_input.focused {
-        focus::set_with_arrows(id, on_key.clone(), captures_arrows);
+        focus::set_with_arrows(id, on_key.clone(), captures_arrows, repeat_vertical_arrows);
     }
 
     let on_click = move |_: Button| {
-        focus::set_with_arrows(id, on_key.clone(), captures_arrows);
+        focus::set_with_arrows(id, on_key.clone(), captures_arrows, repeat_vertical_arrows);
     };
 
     let handlers = Handlers {

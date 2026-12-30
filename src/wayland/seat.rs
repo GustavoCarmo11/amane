@@ -46,7 +46,13 @@ impl SeatHandler for WaylandState {
             Capability::Keyboard => {
                 let keyboard = self
                     .seat
-                    .get_keyboard(qh, &seat, None)
+                    .get_keyboard_with_repeat(
+                        qh,
+                        &seat,
+                        None,
+                        self.loop_handle.clone(),
+                        Box::new(WaylandState::repeat_navigation_key),
+                    )
                     .expect("failed to get keyboard");
 
                 self.keyboard_device = Some(keyboard);

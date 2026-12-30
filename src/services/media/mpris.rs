@@ -1,17 +1,21 @@
 use crate::{Argument, Bus, Value};
 
-const PATH: &str = "/org/mpris/MediaPlayer2";
+pub(super) const PATH: &str = "/org/mpris/MediaPlayer2";
 
-const INTERFACE: &str = "org.mpris.MediaPlayer2.Player";
+pub(super) const INTERFACE: &str = "org.mpris.MediaPlayer2.Player";
 
 // where a player keeps its own name, like "Spotify"
-const ROOT_INTERFACE: &str = "org.mpris.MediaPlayer2";
+pub(super) const ROOT_INTERFACE: &str = "org.mpris.MediaPlayer2";
 
 // every mpris player owns a bus name starting with this
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
 
 // not a player, it mirrors the active one, so it would show that player twice
 const PROXY: &str = "org.mpris.MediaPlayer2.playerctld";
+
+pub(super) fn is_player(name: &str) -> bool {
+    name.starts_with(PREFIX) && name != PROXY
+}
 
 // every player on the bus, sorted so they keep their order between polls
 pub fn names() -> Vec<String> {
@@ -30,7 +34,7 @@ pub fn names() -> Vec<String> {
     for name in names.list() {
         let name = name.text();
 
-        if name.starts_with(PREFIX) && name != PROXY {
+        if is_player(name) {
             players.push(String::from(name));
         }
     }

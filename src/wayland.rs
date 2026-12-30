@@ -30,7 +30,7 @@ use smithay_client_toolkit::{
     data_device_manager::{DataDeviceManagerState, data_device::DataDevice},
     delegate_dispatch2, delegate_registry,
     output::OutputState,
-    reexports::{calloop::EventLoop, calloop_wayland_source::WaylandSource},
+    reexports::{calloop::{EventLoop, LoopHandle}, calloop_wayland_source::WaylandSource},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{SeatState, pointer::ThemedPointer},
@@ -115,6 +115,7 @@ struct WaylandState {
     cursor_shown: Option<Cursor>,
 
     qh: QueueHandle<WaylandState>,
+    loop_handle: LoopHandle<'static, WaylandState>,
 
     running: bool,
 }
@@ -141,6 +142,7 @@ impl WaylandApp {
             registry_queue_init(&connection).expect("failed to discover Wayland globals");
 
         let qh = event_queue.handle();
+        let event_loop = EventLoop::try_new().expect("failed to create event loop");
 
         let compositor =
             CompositorState::bind(&globals, &qh).expect("failed to bind wl_compositor");
@@ -204,6 +206,7 @@ impl WaylandApp {
             clipboard_paste: None,
 
             qh,
+            loop_handle: event_loop.handle(),
 
             running: true,
         };
@@ -227,8 +230,6 @@ impl WaylandApp {
 
         // a Lock::start before run() has no event loop to wake yet
         state.start_lock_if_asked();
-
-        let event_loop = EventLoop::try_new().expect("failed to create event loop");
 
         WaylandSource::new(connection, event_queue)
             .insert(event_loop.handle())

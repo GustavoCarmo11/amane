@@ -39,6 +39,7 @@ pub struct TextInput {
     on_change: Option<TextHandler>,
     on_submit: Option<TextHandler>,
     on_key: Option<OnKeyHandler>,
+    repeat_vertical_arrows: bool,
 }
 
 impl TextInput {
@@ -55,6 +56,7 @@ impl TextInput {
             on_change: None,
             on_submit: None,
             on_key: None,
+            repeat_vertical_arrows: false,
         }
     }
 
@@ -141,6 +143,12 @@ impl TextInput {
     /// Return true when the custom handler consumed the key.
     pub fn on_key(mut self, handler: impl Fn(Key) -> bool + 'static) -> Self {
         self.on_key = Some(Rc::new(handler));
+        self
+    }
+
+    /// Deliver repeated Up and Down events to this field's custom key handler.
+    pub fn repeat_vertical_arrows(mut self) -> Self {
+        self.repeat_vertical_arrows = true;
         self
     }
 

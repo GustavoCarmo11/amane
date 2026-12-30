@@ -16,6 +16,7 @@ pub struct MediaPlayer {
 
     pub(crate) title: String,
     pub(crate) artist: String,
+    pub(crate) album: String,
     pub(crate) art_url: String,
 
     pub(crate) playing: bool,
@@ -25,23 +26,27 @@ pub struct MediaPlayer {
 }
 
 impl MediaPlayer {
-    pub(crate) fn read(name: &str) -> Self {
+    pub(crate) fn read(name: &str) -> Option<Self> {
         let properties = mpris::properties(name);
+        if matches!(properties, Value::Nothing) {
+            return None;
+        }
         let metadata = properties.get("Metadata");
 
-        Self {
+        Some(Self {
             name: String::from(name),
             identity: mpris::identity(name),
 
             title: String::from(metadata.get("xesam:title").text()),
             artist: first_artist(metadata.get("xesam:artist")),
+            album: String::from(metadata.get("xesam:album").text()),
             art_url: String::from(metadata.get("mpris:artUrl").text()),
 
             playing: properties.get("PlaybackStatus").text() == "Playing",
 
             position: micros(properties.get("Position")),
             length: micros(metadata.get("mpris:length")),
-        }
+        })
     }
 
     pub fn name(&self) -> &str {
@@ -58,6 +63,10 @@ impl MediaPlayer {
 
     pub fn artist(&self) -> &str {
         &self.artist
+    }
+
+    pub fn album(&self) -> &str {
+        &self.album
     }
 
     // usually a file:// or https:// link to the cover

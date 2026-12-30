@@ -1,14 +1,16 @@
 mod mpris;
 mod player;
 
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
-use crate::Service;
 use crate::services::worker;
+use crate::{Bus, Service};
 
 pub use player::MediaPlayer;
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Media {
     players: Vec<MediaPlayer>,
 
@@ -16,47 +18,83 @@ pub struct Media {
     active: Option<usize>,
 }
 
-/*
- * polled, because players don't announce
- * the position while a track plays
- */
 impl Service for Media {
     fn new() -> Self {
-        let mut media = Self::default();
-
-        media.update();
-
-        media
+        Self::default()
     }
 
-    // a paused player reads the same every poll; a playing one moves its position
-    fn update(&mut self) -> bool {
-        let before = self.active().map(|player| player.name.clone());
+    fn listen() {
+        let bus = Bus::session();
+        let names = bus.signals("org.freedesktop.DBus", "NameOwnerChanged");
+        let properties = bus.signals("org.freedesktop.DBus.Properties", "PropertiesChanged");
 
-        let mut players = Vec::new();
+        // Coalesce bursts of changes into a single pending refresh.
+        let (changed, pending) = mpsc::sync_channel(1);
+        let names_changed = changed.clone();
+        thread::spawn(move || {
+            for signal in names {
+                if signal
+                    .arguments()
+                    .first()
+                    .is_some_and(|name| mpris::is_player(name.text()))
+                {
+                    let _ = names_changed.try_send(());
+                }
+            }
+        });
+        let properties_changed = changed.clone();
+        thread::spawn(move || {
+            for signal in properties {
+                if signal.path() == mpris::PATH
+                    && signal.arguments().first().is_some_and(|interface| {
+                        matches!(interface.text(), mpris::INTERFACE | mpris::ROOT_INTERFACE)
+                    })
+                {
+                    let _ = properties_changed.try_send(());
+                }
+            }
+        });
 
-        for name in mpris::names() {
-            players.push(MediaPlayer::read(&name));
+        // Keep polling for position and for players that omit change signals.
+        let interval = Duration::from_secs(1);
+        loop {
+            let before = Self::read().active().map(|player| player.name.clone());
+            let fresh = Self::query(before);
+            if *Self::read() != fresh {
+                *Self::write() = fresh;
+            }
+            // Keep a sender alive even if neither signal subscription is available.
+            if pending.recv_timeout(interval) == Err(mpsc::RecvTimeoutError::Disconnected) {
+                break;
+            }
         }
+        drop(changed);
+    }
 
-        let mut fresh = Self {
-            players,
-            active: None,
-        };
-
-        fresh.active = fresh.choose_active(before.as_deref());
-
-        if fresh.players == self.players && fresh.active == self.active {
+    fn update(&mut self) -> bool {
+        let fresh = Self::query(self.active().map(|player| player.name.clone()));
+        if *self == fresh {
             return false;
         }
-
         *self = fresh;
-
         true
     }
 }
 
 impl Media {
+    fn query(before: Option<String>) -> Self {
+        let players = mpris::names()
+            .into_iter()
+            .filter_map(|name| MediaPlayer::read(&name))
+            .collect();
+        let mut fresh = Self {
+            players,
+            active: None,
+        };
+        fresh.active = fresh.choose_active(before.as_deref());
+        fresh
+    }
+
     // every open player, in the same order on every poll
     pub fn players(&self) -> &[MediaPlayer] {
         &self.players

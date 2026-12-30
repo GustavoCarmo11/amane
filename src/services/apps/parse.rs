@@ -48,6 +48,7 @@ pub fn read(path: &Path, icon_folders: &[Vec<PathBuf>]) -> Option<DesktopApp> {
     Some(DesktopApp {
         name,
         exec,
+        terminal: is_true(fields.get("Terminal")),
         icon,
         icon_path,
         description,

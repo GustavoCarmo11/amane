@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use png::{BitDepth, ColorType, Encoder};
+use png::{BitDepth, ColorType, Compression, Encoder};
 
 use crate::Value;
 
@@ -115,6 +115,8 @@ fn save(hint: &Value) -> Option<PathBuf> {
 
     let mut encoder = Encoder::new(file, width as u32, height as u32);
 
+    // This temporary image is encoded before the notification is published.
+    encoder.set_compression(Compression::Fast);
     encoder.set_color(ColorType::Rgba);
     encoder.set_depth(BitDepth::Eight);
 

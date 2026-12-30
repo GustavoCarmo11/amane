@@ -82,15 +82,15 @@ impl KeyboardHandler for WaylandState {
         self.request_frame_on(&surface);
     }
 
-    // only sent to keyboards made with key repeat, which this one is not
     fn repeat_key(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlKeyboard,
+        keyboard: &WlKeyboard,
         _: u32,
-        _: KeyEvent,
+        event: KeyEvent,
     ) {
+        self.repeat_navigation_key(keyboard, event);
     }
 
     fn release_key(
@@ -114,6 +114,19 @@ impl KeyboardHandler for WaylandState {
         _: u32,
     ) {
         self.control_down = modifiers.ctrl;
+    }
+}
+
+impl WaylandState {
+    pub(super) fn repeat_navigation_key(&mut self, keyboard: &WlKeyboard, event: KeyEvent) {
+        let Some(surface) = self.keyboard_focus.clone() else {
+            return;
+        };
+        if self.keyboard_device.as_ref() == Some(keyboard)
+            && focus::send_navigation_repeat(to_key(&event))
+        {
+            self.request_frame_on(&surface);
+        }
     }
 }
 
